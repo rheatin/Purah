@@ -3074,4 +3074,35 @@ struct AIAssistantPluginTests {
             Issue.record("Expected AIAssistantError, got \(error)")
         }
     }
+
+    @Test("isConfiguredModelUnavailable detects removed models and clears once switched or before catalog loads")
+    func testIsConfiguredModelUnavailableStateTransitions() {
+        let suiteName = TestDefaults.uniqueName("test_ai_model_unavailable")
+        let isolated = TestDefaults.make(suiteName)
+        defer { isolated.removePersistentDomain(forName: suiteName) }
+        let storage = ScopedPluginStorage(pluginId: "ai_test_model_unavailable", defaults: isolated)
+        let repo = PurahDiskRepository<AIChatSession>(pluginId: "ai_test_model_unavailable")
+        let state = AIAssistantPluginState(storage: storage, repository: repo)
+
+        state.selectedProvider = .httpOpenAI
+        state.openAIModel = "auto/hy4flash-free"
+        state.fetchedModels[.httpOpenAI] = []
+
+        // Catalog not yet loaded -> must stay false (never warn falsely before discovery).
+        #expect(!state.isConfiguredModelUnavailable)
+
+        // Catalog loaded and does not contain configured model -> true.
+        state.fetchedModels[.httpOpenAI] = ["amd-cloud/DeepSeek-V4.1-Flash", "auto/hy4.1-flash"]
+        #expect(state.isConfiguredModelUnavailable)
+
+        // Switching to a model present in the catalog -> flips back to false.
+        state.openAIModel = "auto/hy4.1-flash"
+        #expect(!state.isConfiguredModelUnavailable)
+
+        // Local CLI and Apple Intelligence do not use fetched HTTP catalogs -> always false.
+        state.selectedProvider = .localCLI
+        #expect(!state.isConfiguredModelUnavailable)
+        state.selectedProvider = .appleIntelligence
+        #expect(!state.isConfiguredModelUnavailable)
+    }
 }

@@ -191,6 +191,7 @@ public final class AIAssistantPluginState: Sendable {
     public let perceptionService: AmbientPerceptionService
     public let mcpClient: PurahMCPClient
     public let memoryStore: PersonalMemoryStore
+    public let crystalService: MemoryCrystalService
     public let transcriptStore: AISessionTranscriptStore
     public let memoryConsolidator: MemoryConsolidator
     public let voiceInputService: AIVoiceInputService
@@ -970,7 +971,7 @@ public final class AIAssistantPluginState: Sendable {
         let routedSettings = resolvedSettingsSnapshot(for: slot) ?? currentSettingsSnapshot
 
         var effectiveSystemPrompt = systemPromptOverride
-        if isLongTermMemoryEnabled, rolePolicy.memoryReadScope == .proceduralRulesOnly {
+        if isLongTermMemoryEnabled, !isCurrentSessionIncognito, rolePolicy.memoryReadScope == .proceduralRulesOnly {
             let roleId = resolvedRole?.id ?? resolvedAction?.id
             let proceduralBlock = memoryStore.recallPromptBlock(
                 query: messages.last?.content ?? "",
@@ -1239,7 +1240,14 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     public var personalMemories: [PersonalMemoryItem] = []
+    public var archivedPersonalMemories: [ArchivedPersonalMemoryItem] = []
     public var episodicDigests: [AISessionEpisodicDigest] = []
+    public var memoryCrystals: [MemoryCrystal] = []
+    public var activeFocusSeeds: [MemoryCrystal] = []
+    public var crystalContourCount: Int = 0
+    public var isSleepPreviewRunning: Bool = false
+    public var pendingSleepPreviewReport: MemorySleepReport? = nil
+    public var lastSleepRunSummary: String? = nil
 
     public var liveScreenContext: AmbientScreenContext? = nil
     public var isScreenContextAttached: Bool = true
@@ -1412,6 +1420,24 @@ public final class AIAssistantPluginState: Sendable {
         return sessions.first
     }
 
+    public var isCurrentSessionIncognito: Bool {
+        activeSession?.isIncognito ?? false
+    }
+
+    public func toggleCurrentSessionIncognito() {
+        guard let idx = sessions.firstIndex(where: { $0.id == activeSessionId }) else { return }
+        sessions[idx].isIncognito.toggle()
+        sessions[idx].updatedAt = Date()
+        persistSession(sessions[idx])
+        if sessions[idx].isIncognito {
+            resonanceProbeTask?.cancel()
+            resonanceProbeTask = nil
+            activeResonanceMatches = []
+            attachedResonanceMatches = []
+            isResonancePreviewExpanded = false
+        }
+    }
+
     public func activeChapterMessages(in messages: [AIChatMessage]) -> [AIChatMessage] {
         AIChatSession.activeChapterMessages(in: messages)
     }
@@ -1483,7 +1509,7 @@ public final class AIAssistantPluginState: Sendable {
     ) {
         let sessionSnapshot = sessions[sessionIdx]
         let finishedChapter = activeChapterMessages(in: sessionSnapshot.messages)
-        if isLongTermMemoryEnabled {
+        if isLongTermMemoryEnabled && !sessionSnapshot.isIncognito {
             let digestId = "\(sessionSnapshot.id)_chapter_\(UUID().uuidString.prefix(8).lowercased())"
             if let digest = PersonalMemoryStore.makeEpisodicDigest(
                 from: sessionSnapshot,
@@ -2161,11 +2187,13 @@ public final class AIAssistantPluginState: Sendable {
         perceptionService: AmbientPerceptionService = .shared,
         mcpClient: PurahMCPClient = .shared,
         memoryStore: PersonalMemoryStore? = nil,
+        crystalService: MemoryCrystalService? = nil,
         transcriptStore: AISessionTranscriptStore? = nil,
         memoryConsolidator: MemoryConsolidator? = nil,
         voiceInputService: AIVoiceInputService? = nil
     ) {
         let resolvedMemoryStore = memoryStore ?? PersonalMemoryStore(fileStorage: repository.storage)
+        let resolvedCrystalService = crystalService ?? MemoryCrystalService(memoryStore: resolvedMemoryStore)
         let resolvedTranscriptStore = transcriptStore ?? AISessionTranscriptStore(fileStorage: repository.storage)
         let resolvedConsolidator = memoryConsolidator ?? MemoryConsolidator(store: resolvedMemoryStore)
         let resolvedVoiceService = voiceInputService ?? AIVoiceInputService()
@@ -2176,6 +2204,7 @@ public final class AIAssistantPluginState: Sendable {
         self.perceptionService = perceptionService
         self.mcpClient = mcpClient
         self.memoryStore = resolvedMemoryStore
+        self.crystalService = resolvedCrystalService
         self.transcriptStore = resolvedTranscriptStore
         self.memoryConsolidator = resolvedConsolidator
         self.voiceInputService = resolvedVoiceService
@@ -2518,7 +2547,11 @@ public final class AIAssistantPluginState: Sendable {
             self.dismissedRitualIdOrder = []
         }
         self.personalMemories = resolvedMemoryStore.activeItems()
+        self.archivedPersonalMemories = resolvedMemoryStore.archivedItems()
         self.episodicDigests = resolvedMemoryStore.episodicDigests()
+        self.memoryCrystals = resolvedCrystalService.allCrystals(includeDormant: true)
+        self.activeFocusSeeds = resolvedCrystalService.activeSeeds()
+        self.crystalContourCount = resolvedCrystalService.contourCount()
 
         if let storedModels = storage.codable(forKey: "fetchedModels", as: [String: [String]].self) {
             var loaded: [AIProviderKind: [String]] = [:]
@@ -2626,8 +2659,13 @@ public final class AIAssistantPluginState: Sendable {
             availableSkills: localSkills
         )
 
+        let originIsIncognito = job.originSessionId.flatMap { sid in
+            sessions.first(where: { $0.id == sid })?.isIncognito
+        } ?? isCurrentSessionIncognito
+        let allowMemory = isLongTermMemoryEnabled && !originIsIncognito
+
         var dynamicParts: [String] = [AIActionDraftParser.clockContextLine(now: now)]
-        if isLongTermMemoryEnabled {
+        if allowMemory {
             let activeAppBundleId = isScreenContextAttached ? liveScreenContext?.bundleIdentifier : nil
             let askPolicy = AIRoleCapabilityPolicy.resolve(for: nil, action: .ask)
             let allowedNS = askPolicy.allowedReadNamespaces(
@@ -2669,7 +2707,7 @@ public final class AIAssistantPluginState: Sendable {
             CRITICAL: Do NOT emit `purah-subagent` blocks or attempt to spawn recursive subagents.
             """
         ]
-        if isLongTermMemoryEnabled {
+        if allowMemory {
             let staticCoreBlock = memoryStore.staticCoreProfileBlock()
             if !staticCoreBlock.isEmpty {
                 systemParts.append(staticCoreBlock)
@@ -2680,7 +2718,7 @@ public final class AIAssistantPluginState: Sendable {
         let capturedSkillConfig = skillConfig
         let capturedAllowedPaths = allowedFilePaths
         let capturedContextPrefs = contextPreferences
-        let capturedLongTermMemory = isLongTermMemoryEnabled
+        let capturedLongTermMemory = allowMemory
         let capturedMCPServers = mcpServers
         let capturedMCPClient = mcpClient
         let capturedMCPConfigPath = AIAssistantService.mcpConfigPath(servers: mcpServers)
@@ -2861,7 +2899,13 @@ public final class AIAssistantPluginState: Sendable {
         sessions[sIdx].messageCount = sessions[sIdx].effectiveMessageCount
         persistSession(sessions[sIdx])
 
-        if job.status == .completed && isLongTermMemoryEnabled {
+        if job.status == .completed && isLongTermMemoryEnabled && !sessions[sIdx].isIncognito {
+            recordCrystallizationForTurn(
+                userMessage: job.prompt,
+                sessionId: actualSessionId,
+                turnId: resultMsg.id.uuidString,
+                now: finishedAt
+            )
             let askRole = rolePresets.first(where: { $0.id == AIQuickActionType.ask.id })
                 ?? AIRolePreset.from(action: .ask)
             if let receipt = memoryConsolidator.consolidateDeterministicTurn(
@@ -3245,7 +3289,7 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     private func distillSessionIfSubstantive(_ session: AIChatSession) {
-        guard isLongTermMemoryEnabled else { return }
+        guard isLongTermMemoryEnabled, !session.isIncognito else { return }
         let inMemoryMessages = sessions.first(where: { $0.id == session.id })?.messages ?? []
         let resolvedMessages: [AIChatMessage]
         if !inMemoryMessages.isEmpty {
@@ -3274,7 +3318,7 @@ public final class AIAssistantPluginState: Sendable {
         messages: [AIChatMessage],
         digestId: String
     ) {
-        guard isLongTermMemoryEnabled else { return }
+        guard isLongTermMemoryEnabled, !session.isIncognito else { return }
         guard !PurahPluginFileStorage.isRunningTests || aiService.hasHTTPDataTransport else { return }
         guard let routed = resolvedSettingsSnapshot(for: .backgroundMemory),
               routed.provider != .localCLI else {
@@ -3354,6 +3398,13 @@ public final class AIAssistantPluginState: Sendable {
         _ = hydrateSessionIfNeeded(id: id)
         self.activeSessionId = id
         self.isEditingSource = false
+        if sessions[targetIdx].isIncognito {
+            resonanceProbeTask?.cancel()
+            resonanceProbeTask = nil
+            activeResonanceMatches = []
+            attachedResonanceMatches = []
+            isResonancePreviewExpanded = false
+        }
         repository.update(sessions[targetIdx])
     }
 
@@ -3467,7 +3518,7 @@ public final class AIAssistantPluginState: Sendable {
                 !$0.isChapterBoundary && $0.role != .system && !$0.isStarred
             }
 
-            if isLongTermMemoryEnabled, !unstarredSubstantive.isEmpty {
+            if isLongTermMemoryEnabled, !session.isIncognito, !unstarredSubstantive.isEmpty {
                 let digestId = "\(session.id)_cleanup_\(UUID().uuidString.prefix(8).lowercased())"
                 if let digest = PersonalMemoryStore.makeEpisodicDigest(
                     from: session,
@@ -3564,7 +3615,11 @@ public final class AIAssistantPluginState: Sendable {
 
     public func refreshMemorySnapshot() {
         self.personalMemories = memoryStore.activeItems()
+        self.archivedPersonalMemories = memoryStore.archivedItems()
         self.episodicDigests = memoryStore.episodicDigests()
+        self.memoryCrystals = crystalService.allCrystals(includeDormant: true)
+        self.activeFocusSeeds = crystalService.activeSeeds()
+        self.crystalContourCount = crystalService.contourCount()
     }
 
     public var shouldUseCLIBatchMemoryConsolidation: Bool {
@@ -3665,6 +3720,9 @@ public final class AIAssistantPluginState: Sendable {
         now: Date = Date()
     ) {
         guard !turns.isEmpty, shouldUseCLIBatchMemoryConsolidation else { return }
+        if let sid = sessionId, sessions.first(where: { $0.id == sid })?.isIncognito == true {
+            return
+        }
         cliIdleConsolidationTimerTask?.cancel()
         cliIdleConsolidationTimerTask = nil
         activeCLIBatchConsolidationTask?.cancel()
@@ -3739,14 +3797,25 @@ public final class AIAssistantPluginState: Sendable {
         content: String,
         namespace: String = PersonalMemoryNamespace.global,
         memoryType: PersonalMemoryType? = nil,
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        durability: PersonalMemoryDurability = .permanent,
+        expiresInDays: Int? = nil,
+        now: Date = Date()
     ) -> PersonalMemoryItem? {
+        let resolvedExpiresAt: Date? = {
+            guard durability == .temporary else { return nil }
+            let days = max(1, expiresInDays ?? 30)
+            return now.addingTimeInterval(Double(days) * 86_400.0)
+        }()
         let added = memoryStore.addManual(
             category: category,
             content: content,
             namespace: namespace,
             memoryType: memoryType,
-            isPinned: isPinned
+            isPinned: isPinned,
+            durability: durability,
+            expiresAt: resolvedExpiresAt,
+            now: now
         )
         refreshMemorySnapshot()
         return added
@@ -3755,9 +3824,30 @@ public final class AIAssistantPluginState: Sendable {
     public func updatePersonalMemory(
         id: String,
         content: String,
-        category: PersonalMemoryCategory? = nil
+        category: PersonalMemoryCategory? = nil,
+        durability: PersonalMemoryDurability? = nil,
+        expiresInDays: Int? = nil,
+        now: Date = Date()
     ) {
-        _ = memoryStore.updateContent(id: id, content: content, category: category)
+        let resolvedExpiresAt: Date? = {
+            if let durability {
+                guard durability == .temporary else { return nil }
+                let days = max(1, expiresInDays ?? 30)
+                return now.addingTimeInterval(Double(days) * 86_400.0)
+            }
+            if let days = expiresInDays {
+                return now.addingTimeInterval(Double(max(1, days)) * 86_400.0)
+            }
+            return nil
+        }()
+        _ = memoryStore.updateContent(
+            id: id,
+            content: content,
+            category: category,
+            durability: durability,
+            expiresAt: resolvedExpiresAt,
+            now: now
+        )
         refreshMemorySnapshot()
     }
 
@@ -3767,8 +3857,220 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     public func deletePersonalMemory(id: String) {
-        memoryStore.delete(id: id)
+        _ = memoryStore.archiveMemory(id: id, reason: "user_delete")
         refreshMemorySnapshot()
+    }
+
+    public func restoreArchivedMemory(archiveId: String) {
+        if memoryStore.restoreArchivedMemory(archiveId: archiveId) != nil {
+            refreshMemorySnapshot()
+            emitToast("ai.memory.archive.restoredToast".localized, icon: "arrow.uturn.backward.circle", store: nil)
+        }
+    }
+
+    @discardableResult
+    public func purgeExpiredArchivedMemories(retentionDays: Int = 30) -> Int {
+        let purged = memoryStore.purgeExpiredArchives(retentionDays: retentionDays)
+        if purged > 0 {
+            refreshMemorySnapshot()
+        }
+        return purged
+    }
+
+    @discardableResult
+    public func purgeArchivedMemory(archiveId: String) -> Bool {
+        let deleted = memoryStore.purgeArchivedMemory(archiveId: archiveId)
+        if deleted {
+            refreshMemorySnapshot()
+        }
+        return deleted
+    }
+
+    @discardableResult
+    public func purgeAllArchivedMemories() -> Int {
+        let purged = memoryStore.purgeAllArchivedMemories()
+        if purged > 0 {
+            refreshMemorySnapshot()
+        }
+        return purged
+    }
+
+    // MARK: - Sleep-Time Memory Consolidation Actions
+
+    private var resolvedBackgroundMemorySettings: AISettingsSnapshot? {
+        let allowLLM = !PurahPluginFileStorage.isRunningTests || aiService.hasHTTPDataTransport
+        guard allowLLM else { return nil }
+        return resolvedSettingsSnapshot(for: .backgroundMemory)
+    }
+
+    public func previewMemorySleep(now: Date = Date()) async {
+        guard !isSleepPreviewRunning else { return }
+        isSleepPreviewRunning = true
+        defer { isSleepPreviewRunning = false }
+
+        let storeRef = memoryStore
+        let settings = resolvedBackgroundMemorySettings
+        let assistant: AIAssistantService? = (settings != nil) ? aiService : nil
+
+        let report = await Task.detached(priority: .utility) {
+            await MemorySleepService.preview(
+                store: storeRef,
+                settings: settings,
+                assistant: assistant,
+                now: now
+            )
+        }.value
+
+        self.pendingSleepPreviewReport = report
+    }
+
+    @discardableResult
+    public func applyMemorySleep(now: Date = Date()) async -> MemorySleepReport {
+        isSleepPreviewRunning = true
+        defer { isSleepPreviewRunning = false }
+
+        let storeRef = memoryStore
+        let settings = resolvedBackgroundMemorySettings
+        let assistant: AIAssistantService? = (settings != nil) ? aiService : nil
+
+        let report = await Task.detached(priority: .utility) {
+            await MemorySleepService.run(
+                store: storeRef,
+                settings: settings,
+                assistant: assistant,
+                now: now
+            )
+        }.value
+
+        self.pendingSleepPreviewReport = nil
+        self.refreshMemorySnapshot()
+
+        let archivedTotal = report.exactDuplicatesArchived
+            + report.expiredTemporaryArchived
+            + report.similarityMerged
+            + report.llmArchivedCount
+        let summary: String
+        if archivedTotal == 0 && report.llmSynthesizedCount == 0 {
+            summary = "ai.memory.sleep.cleanSummary".localized
+        } else {
+            summary = String(
+                format: "ai.memory.sleep.appliedSummary".localized,
+                archivedTotal,
+                report.llmSynthesizedCount
+            )
+        }
+        self.lastSleepRunSummary = summary
+        emitToast(summary, icon: "moon.stars.fill", store: nil)
+        return report
+    }
+
+    public func dismissSleepPreview() {
+        pendingSleepPreviewReport = nil
+    }
+
+    // MARK: - Focus Seed & Candidate Nucleus Actions (User-Only Promotion Gate)
+
+    public func recordCrystallizationForTurn(
+        userMessage: String,
+        sessionId: String,
+        turnId: String,
+        now: Date = Date()
+    ) {
+        guard isLongTermMemoryEnabled else { return }
+        if sessions.first(where: { $0.id == sessionId })?.isIncognito == true {
+            return
+        }
+        if sessionId == activeSessionId && isCurrentSessionIncognito {
+            return
+        }
+        let prose = MemoryCrystalService.stripToUserProse(userMessage)
+        guard !prose.isEmpty else { return }
+
+        let occurrence = CrystalOccurrence(
+            sessionId: sessionId,
+            turnId: turnId,
+            day: CrystalOccurrence.dayString(from: now)
+        )
+        let terms = MemoryCrystalService.extractDeterministicAppellations(from: prose)
+        if !terms.isEmpty {
+            _ = crystalService.recordTurnTerms(terms, occurrence: occurrence, now: now)
+        }
+        _ = crystalService.scanActiveSeeds(userText: prose, occurrence: occurrence, now: now)
+        _ = crystalService.sweepIdleNuclei(now: now)
+        refreshMemorySnapshot()
+    }
+
+    @discardableResult
+    public func plantFocusSeed(
+        name: String,
+        summary: String = "",
+        now: Date = Date()
+    ) -> Bool {
+        do {
+            _ = try crystalService.plantSeed(name: name, summary: summary, now: now)
+            refreshMemorySnapshot()
+            return true
+        } catch MemoryCrystalError.slotsFull {
+            emitToast("ai.memory.crystals.slotsFullToast".localized, icon: "tray.full", store: nil)
+            return false
+        } catch MemoryCrystalError.invalidTerm {
+            emitToast("ai.memory.crystals.invalidNameToast".localized, icon: "exclamationmark.circle", store: nil)
+            return false
+        } catch {
+            return false
+        }
+    }
+
+    public func toggleFocusSeedSlot(id: String, now: Date = Date()) {
+        guard let crystal = crystalService.crystal(id: id) else { return }
+        if crystal.slot != nil {
+            _ = try? crystalService.setSeedSlot(id: id, slot: nil, now: now)
+            refreshMemorySnapshot()
+        } else {
+            let occupied = Set(crystalService.activeSeeds().compactMap(\.slot))
+            let maxSlots = crystalService.thresholds.maxSeedSlots
+            guard let freeSlot = (1...maxSlots).first(where: { !occupied.contains($0) }) else {
+                emitToast("ai.memory.crystals.slotsFullToast".localized, icon: "tray.full", store: nil)
+                return
+            }
+            _ = try? crystalService.setSeedSlot(id: id, slot: freeSlot, now: now)
+            refreshMemorySnapshot()
+        }
+    }
+
+    @discardableResult
+    public func promoteCrystalToFormal(
+        id: String,
+        summary: String? = nil,
+        now: Date = Date()
+    ) -> PersonalMemoryItem? {
+        do {
+            let result = try crystalService.promoteToFormal(
+                id: id,
+                editedSummary: summary,
+                into: memoryStore,
+                now: now
+            )
+            refreshMemorySnapshot()
+            emitToast("ai.memory.crystals.promotedToast".localized, icon: "sparkles", store: nil)
+            return result.memory
+        } catch {
+            return nil
+        }
+    }
+
+    public func dismissCrystalCandidate(id: String) {
+        crystalService.dismissCandidate(id: id)
+        refreshMemorySnapshot()
+    }
+
+    public func deleteCrystal(id: String) {
+        crystalService.deleteCrystal(id: id)
+        refreshMemorySnapshot()
+    }
+
+    public func relatedCrystals(for id: String) -> [CrystalRelation] {
+        crystalService.relatedCrystals(for: id)
     }
 
     public func deleteEpisodicDigest(id: String) {
@@ -3789,6 +4091,19 @@ public final class AIAssistantPluginState: Sendable {
     public func scheduleResonanceProbe(for query: String) {
         resonanceProbeTask?.cancel()
         resonanceProbeTask = nil
+
+        guard !isCurrentSessionIncognito else {
+            if !activeResonanceMatches.isEmpty {
+                activeResonanceMatches = []
+            }
+            if !attachedResonanceMatches.isEmpty {
+                attachedResonanceMatches = []
+            }
+            if isResonancePreviewExpanded {
+                isResonancePreviewExpanded = false
+            }
+            return
+        }
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 6 else {
@@ -3813,7 +4128,7 @@ public final class AIAssistantPluginState: Sendable {
             } catch {
                 return
             }
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled, !self.isCurrentSessionIncognito else { return }
             guard self.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
                 return
             }
@@ -3835,7 +4150,7 @@ public final class AIAssistantPluginState: Sendable {
                 detachedProbe.cancel()
             }
 
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !self.isCurrentSessionIncognito else { return }
             guard self.currentInputText.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
                 return
             }
@@ -3850,6 +4165,19 @@ public final class AIAssistantPluginState: Sendable {
         extraCandidates: [PersonalResonanceCandidate] = [],
         now: Date = Date()
     ) {
+        guard !isCurrentSessionIncognito else {
+            if !activeResonanceMatches.isEmpty {
+                activeResonanceMatches = []
+            }
+            if !attachedResonanceMatches.isEmpty {
+                attachedResonanceMatches = []
+            }
+            if isResonancePreviewExpanded {
+                isResonancePreviewExpanded = false
+            }
+            return
+        }
+
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 6 else {
             if !activeResonanceMatches.isEmpty {
@@ -3916,7 +4244,7 @@ public final class AIAssistantPluginState: Sendable {
         var candidates: [PersonalResonanceCandidate] = []
         candidates.reserveCapacity(96)
 
-        if isLongTermMemoryEnabled {
+        if isLongTermMemoryEnabled && !isCurrentSessionIncognito {
             let activeMemories = personalMemories
                 .filter { $0.status == .active }
                 .sorted { lhs, rhs in
@@ -4259,8 +4587,9 @@ public final class AIAssistantPluginState: Sendable {
             return "Unsupported workspace search source '\(normalizedSource)'."
         }
 
+        let memorySearchAllowed = isLongTermMemoryEnabled && !isCurrentSessionIncognito
         if normalizedSource == "memory" {
-            guard isLongTermMemoryEnabled else {
+            guard memorySearchAllowed else {
                 return "Personal memory is not enabled."
             }
         } else if normalizedSource != "all" {
@@ -4270,7 +4599,7 @@ public final class AIAssistantPluginState: Sendable {
         } else {
             let hasAnyPod = ["notes", "clipboard", "calendar", "todo", "shelf", "scripts", "terminal"]
                 .contains { contextPreferences.isPluginEnabled($0) }
-            if !hasAnyPod && !isLongTermMemoryEnabled {
+            if !hasAnyPod && !memorySearchAllowed {
                 return "No workspace pods or personal memory sources are enabled for search."
             }
         }
@@ -4458,7 +4787,7 @@ public final class AIAssistantPluginState: Sendable {
                 }
 
             case "memory":
-                guard isLongTermMemoryEnabled else { continue }
+                guard memorySearchAllowed else { continue }
                 let recalled = memoryStore.recallStructured(query: trimmedQuery, markRecalled: false)
                 var seenIds = Set<String>()
                 var lines: [String] = []
@@ -4670,6 +4999,40 @@ public final class AIAssistantPluginState: Sendable {
     }
 
     // MARK: - Model Discovery
+
+    /// True when the active HTTP/Ollama provider has a known fetched model catalog
+    /// and the user's currently configured model is not present in it.
+    public var isConfiguredModelUnavailable: Bool {
+        switch selectedProvider {
+        case .httpOpenAI, .httpAnthropic, .httpOllama:
+            let available = fetchedModels[selectedProvider] ?? []
+            guard !available.isEmpty else { return false }
+            let configured: String = {
+                switch selectedProvider {
+                case .httpOpenAI:
+                    return activeHTTPProfile(for: .openAICompatible).model
+                case .httpAnthropic:
+                    return activeHTTPProfile(for: .anthropic).model
+                case .httpOllama:
+                    return ollamaModel
+                default:
+                    return ""
+                }
+            }().trimmingCharacters(in: .whitespacesAndNewlines)
+            return !configured.isEmpty && !available.contains(configured)
+        case .appleIntelligence, .localCLI:
+            return false
+        }
+    }
+
+    private func persistFetchedModels() {
+        var rawModels: [String: [String]] = [:]
+        for (provider, models) in fetchedModels {
+            rawModels[provider.rawValue] = models
+        }
+        storage.setCodable(rawModels, forKey: "fetchedModels")
+    }
+
     public func availableModels(for provider: AIProviderKind) -> [String] {
         if let fetched = fetchedModels[provider], !fetched.isEmpty {
             return fetched
@@ -4735,11 +5098,7 @@ public final class AIAssistantPluginState: Sendable {
                     break
                 }
             }
-            var rawModels: [String: [String]] = [:]
-            for (p, m) in fetchedModels {
-                rawModels[p.rawValue] = m
-            }
-            storage.setCodable(rawModels, forKey: "fetchedModels")
+            persistFetchedModels()
             save()
             fetchModelsStatusMessage = "Found \(models.count) models"
         } catch {
@@ -5176,6 +5535,8 @@ public final class AIAssistantPluginState: Sendable {
         }
 
         guard let sessionIdx = sessions.firstIndex(where: { $0.id == activeSessionId }) else { return }
+        let isSessionIncognito = sessions[sessionIdx].isIncognito
+        let effectiveLongTermMemoryEnabled = isLongTermMemoryEnabled && !isSessionIncognito
 
         // After the session reset, which clears staged attachments.
         if !skipFileEnrichment {
@@ -5267,9 +5628,11 @@ public final class AIAssistantPluginState: Sendable {
 
             var offloadPrompt = classification.normalizedPrompt
             if !attachedResonanceMatches.isEmpty {
-                let resonanceBlock = PersonalResonanceEngine.promptBlock(for: attachedResonanceMatches)
-                if !resonanceBlock.isEmpty {
-                    offloadPrompt = resonanceBlock + "\n\n" + offloadPrompt
+                if !isSessionIncognito {
+                    let resonanceBlock = PersonalResonanceEngine.promptBlock(for: attachedResonanceMatches)
+                    if !resonanceBlock.isEmpty {
+                        offloadPrompt = resonanceBlock + "\n\n" + offloadPrompt
+                    }
                 }
                 attachedResonanceMatches.removeAll()
                 activeResonanceMatches.removeAll()
@@ -5340,7 +5703,7 @@ public final class AIAssistantPluginState: Sendable {
             }
         }
 
-        if isLongTermMemoryEnabled && rolePolicy.readsLongTermMemory {
+        if effectiveLongTermMemoryEnabled && rolePolicy.readsLongTermMemory {
             let allowedNS = rolePolicy.allowedReadNamespaces(
                 roleId: effectiveRoleId,
                 activeAppBundleId: capturedActiveAppBundleId
@@ -5358,9 +5721,11 @@ public final class AIAssistantPluginState: Sendable {
         }
 
         if !attachedResonanceMatches.isEmpty {
-            let resonanceBlock = PersonalResonanceEngine.promptBlock(for: attachedResonanceMatches)
-            if !resonanceBlock.isEmpty {
-                dynamicContextParts.append(resonanceBlock)
+            if !isSessionIncognito {
+                let resonanceBlock = PersonalResonanceEngine.promptBlock(for: attachedResonanceMatches)
+                if !resonanceBlock.isEmpty {
+                    dynamicContextParts.append(resonanceBlock)
+                }
             }
             attachedResonanceMatches.removeAll()
             activeResonanceMatches.removeAll()
@@ -5526,7 +5891,7 @@ public final class AIAssistantPluginState: Sendable {
             }
         }
 
-        if isLongTermMemoryEnabled {
+        if effectiveLongTermMemoryEnabled {
             if rolePolicy.readsLongTermMemory {
                 let staticCoreBlock = memoryStore.staticCoreProfileBlock()
                 if !staticCoreBlock.isEmpty {
@@ -5720,7 +6085,7 @@ public final class AIAssistantPluginState: Sendable {
         let capturedSkillConfig = skillConfig
         let capturedAllowedPaths = allowedFilePaths
         let capturedContextPrefs = effectiveContextPreferences
-        let capturedLongTermMemory = isLongTermMemoryEnabled
+        let capturedLongTermMemory = effectiveLongTermMemoryEnabled
         let capturedMCPServers = mcpServers
         let capturedMCPClient = mcpClient
         let capturedMCPConfigPath = AIAssistantService.mcpConfigPath(servers: mcpServers)
@@ -5881,10 +6246,9 @@ public final class AIAssistantPluginState: Sendable {
                     onServedModel: { [weak self] served in
                         Task { @MainActor [weak self] in
                             guard let self else { return }
-                            // Attribution only. The auto-heal above owns the
-                            // setting; a server that reports a different model
-                            // than requested is telling us what answered, not
-                            // asking us to change what we send next time.
+                            // Attribution only. A server that reports a different model
+                            // than requested is telling us what answered, not asking us
+                            // to change the configured model for subsequent requests.
                             self.recordServedModel(
                                 served,
                                 provider: provider,
@@ -5913,6 +6277,7 @@ public final class AIAssistantPluginState: Sendable {
                         error,
                         forSession: targetSessionId,
                         assistantMsgId: assistantMsgId,
+                        provider: provider,
                         generation: generation
                     )
                 }
@@ -5933,6 +6298,7 @@ public final class AIAssistantPluginState: Sendable {
                     fallbackHTTPSettings: fallbackHTTPSettings,
                     activeAppBundleId: capturedActiveAppBundleId,
                     hasExternalSelection: hasExternalSelection,
+                    isSessionIncognito: isSessionIncognito,
                     didDispatchSubagentViaTool: didDispatchViaToolBox.didDispatch,
                     streamedReturnText: finalReturnedText,
                     generation: generation
@@ -6105,6 +6471,7 @@ public final class AIAssistantPluginState: Sendable {
         _ error: Error,
         forSession sessionId: String,
         assistantMsgId: UUID,
+        provider: AIProviderKind? = nil,
         generation: Int
     ) {
         guard generation == streamGeneration else { return }
@@ -6112,6 +6479,12 @@ public final class AIAssistantPluginState: Sendable {
         liveStatusText = nil
         if error is CancellationError {
             return
+        }
+        if case AIAssistantError.modelNotFound(_, let availableModels) = error,
+           !availableModels.isEmpty {
+            let targetProvider = provider ?? selectedProvider
+            fetchedModels[targetProvider] = availableModels
+            persistFetchedModels()
         }
         if let preservedVisual = lastAttemptedVisualContext {
             liveScreenContext = preservedVisual
@@ -6159,6 +6532,7 @@ public final class AIAssistantPluginState: Sendable {
         fallbackHTTPSettings: AISettingsSnapshot? = nil,
         activeAppBundleId: String? = nil,
         hasExternalSelection: Bool = false,
+        isSessionIncognito: Bool = false,
         didDispatchSubagentViaTool: Bool = false,
         streamedReturnText: String = "",
         generation: Int
@@ -6201,6 +6575,8 @@ public final class AIAssistantPluginState: Sendable {
 
             if !wfCompletedWithError,
                !hasExternalSelection,
+               !isSessionIncognito,
+               !isCurrentSessionIncognito,
                isLongTermMemoryEnabled,
                rolePolicy.participatesInScopedMemoryWrite,
                !userMessageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -6283,11 +6659,19 @@ public final class AIAssistantPluginState: Sendable {
             persistSession(sessions[sIdx])
         }
 
+        let resolvedSessionIsIncognito = isSessionIncognito
+            || (sessions.first(where: { $0.id == sessionId })?.isIncognito ?? false)
         let trimmedUserText = userMessageText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !completedWithError,
+           !resolvedSessionIsIncognito,
            isLongTermMemoryEnabled,
            rolePolicy.participatesInScopedMemoryWrite,
            !trimmedUserText.isEmpty {
+            recordCrystallizationForTurn(
+                userMessage: userMessageText,
+                sessionId: sessionId,
+                turnId: assistantMsgId.uuidString
+            )
             let mainSettings = settings ?? currentSettingsSnapshot
             let routedMemorySnapshot = resolvedSettingsSnapshot(for: .backgroundMemory)
             let useCLIBatchQueue = (rolePolicy.tier == .assistant && shouldUseCLIBatchMemoryConsolidation)
@@ -6442,7 +6826,7 @@ public final class AIAssistantPluginState: Sendable {
         if rolePolicy.allowsToolsAndActionDrafts {
             dynamicParts.append(AIActionDraftParser.clockContextLine(now: now))
         }
-        if isLongTermMemoryEnabled && rolePolicy.readsLongTermMemory {
+        if isLongTermMemoryEnabled && !isCurrentSessionIncognito && rolePolicy.readsLongTermMemory {
             let allowedNS = rolePolicy.allowedReadNamespaces(roleId: role.id)
             let dynamicMem = memoryStore.dynamicRecallBlock(
                 query: trimmed,
@@ -6490,7 +6874,7 @@ public final class AIAssistantPluginState: Sendable {
                 """
             }
         }
-        if isLongTermMemoryEnabled && rolePolicy.readsLongTermMemory {
+        if isLongTermMemoryEnabled && !isCurrentSessionIncognito && rolePolicy.readsLongTermMemory {
             let coreBlock = memoryStore.staticCoreProfileBlock()
             if !coreBlock.isEmpty {
                 systemPrompt = [systemPrompt, coreBlock].filter { !$0.isEmpty }.joined(separator: "\n\n")

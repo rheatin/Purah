@@ -98,32 +98,16 @@ public struct AIAssistantPlugin: PurahPodPlugin {
         let attribution = headerAttribution()
         let answerAuthor = viewedAnswerAttribution(differingFrom: attribution.fullName)
         return AnyView(
-            PurahDropdown(
-                entries: providerEntries(
+            AIAssistantHeaderProviderPill(
+                state: state,
+                attribution: attribution,
+                answerAuthor: answerAuthor,
+                accentColor: context.accentColor,
+                baseEntries: providerEntries(
                     attribution: attribution,
                     answerAuthor: answerAuthor
-                ),
-                presentation: .inline(),
-                panelWidth: 220,
-                panelMaxHeight: 240
-            ) {
-                PurahHeaderMenuLabel(
-                    text: attribution.label,
-                    icon: attribution.icon,
-                    tint: context.accentColor,
-                    maxTextWidth: 112
                 )
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            .help(answerAuthor.map { "\(attribution.fullName)\n" + String(format: "ai.header.answerBy".localized, $0) } ?? attribution.fullName)
-            // A `Menu` lays out its label as three separate accessibility
-            // elements — the icon, the text and the chevron — so VoiceOver
-            // announced this pill three times (as "Network Nodes Connected By
-            // Lines", "OpenAI", "Go Down"). Collapsing to one element with the
-            // real name gives a single, meaningful stop.
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(attribution.fullName)
-            .accessibilityAddTraits(.isButton)
+            )
         )
     }
 
@@ -207,8 +191,7 @@ public struct AIAssistantPlugin: PurahPodPlugin {
 
     /// The provider and model recorded on the answer currently on screen, when
     /// that differs from what the next message will use — the provider routed
-    /// elsewhere, the auto-heal swapped models after a 400/404, or the setting
-    /// changed after the answer arrived.
+    /// elsewhere or the setting changed after the answer arrived.
     ///
     /// Nil when nothing has answered, when the answer predates attribution, or
     /// when it agrees with the pill.
@@ -565,6 +548,98 @@ public struct AIAssistantPlugin: PurahPodPlugin {
         } else {
             context.requestExpand()
         }
+    }
+}
+
+private struct AIAssistantHeaderProviderPill: View {
+    let state: AIAssistantPluginState
+    let attribution: (icon: String, label: String, fullName: String)
+    let answerAuthor: String?
+    let accentColor: Color
+    let baseEntries: [PurahDropdownEntry]
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var tokens: PurahSurfaceTokens {
+        PurahSurfaceTokens(colorScheme: colorScheme)
+    }
+
+    private var isModelUnavailable: Bool {
+        state.isConfiguredModelUnavailable
+    }
+
+    private var dropdownEntries: [PurahDropdownEntry] {
+        guard isModelUnavailable else { return baseEntries }
+        let provider = state.selectedProvider
+        let availableModels = state.fetchedModels[provider] ?? []
+        var entries: [PurahDropdownEntry] = [
+            .item(PurahDropdownItem(
+                id: "model-unavailable-warning",
+                title: "ai.model.unavailableHint".localized,
+                systemImage: "exclamationmark.triangle.fill",
+                iconTint: tokens.warningAccent,
+                isDisabled: true,
+                showsCheckmark: false
+            ))
+        ]
+        for modelId in availableModels {
+            entries.append(.item(PurahDropdownItem(
+                id: "switch-model-\(modelId)",
+                title: modelId,
+                systemImage: provider.systemIcon,
+                isSelected: false,
+                action: {
+                    switch provider {
+                    case .httpOpenAI:
+                        state.openAIModel = modelId
+                    case .httpAnthropic:
+                        state.anthropicModel = modelId
+                    case .httpOllama:
+                        state.ollamaModel = modelId
+                    default:
+                        break
+                    }
+                }
+            )))
+        }
+        entries.append(.separator("provider-unavailable-divider"))
+        entries.append(contentsOf: baseEntries)
+        return entries
+    }
+
+    private var tooltipText: String {
+        if isModelUnavailable {
+            return String(format: "ai.model.unavailableTooltip".localized, attribution.fullName)
+        }
+        return answerAuthor.map {
+            "\(attribution.fullName)\n" + String(format: "ai.header.answerBy".localized, $0)
+        } ?? attribution.fullName
+    }
+
+    var body: some View {
+        PurahDropdown(
+            entries: dropdownEntries,
+            presentation: .inline(),
+            panelWidth: isModelUnavailable ? 240 : 220,
+            panelMaxHeight: 240
+        ) {
+            PurahHeaderMenuLabel(
+                text: attribution.label,
+                icon: isModelUnavailable ? "exclamationmark.triangle.fill" : attribution.icon,
+                tint: isModelUnavailable ? tokens.warningAccent : accentColor,
+                maxTextWidth: 112
+            )
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .help(tooltipText)
+        // A `Menu` lays out its label as three separate accessibility
+        // elements — the icon, the text and the chevron — so VoiceOver
+        // announced this pill three times (as "Network Nodes Connected By
+        // Lines", "OpenAI", "Go Down"). Collapsing to one element with the
+        // real name gives a single, meaningful stop.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(isModelUnavailable ? tooltipText : attribution.fullName)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -4126,20 +4201,67 @@ public struct AIAssistantPluginSettingsView: View {
 
                 Divider().opacity(0.3)
 
-                HStack(spacing: 8) {
-                    Text(String(
-                        format: "ai.settings.memory.countSummary".localized,
-                        state.personalMemories.count,
-                        state.episodicDigests.count
-                    ))
-                    .font(tokens.bodyFont(size: 10, weight: .medium))
-                    .foregroundColor(tokens.hudSecondaryInk)
+                HStack(spacing: 6) {
+                    HStack(spacing: 4) {
+                        Text(String(
+                            format: "ai.settings.memory.countSummary".localized,
+                            state.personalMemories.count,
+                            state.episodicDigests.count
+                        ))
+                        .font(tokens.bodyFont(size: 10, weight: .medium))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .lineLimit(1)
+
+                        if !state.archivedPersonalMemories.isEmpty {
+                            Text("·")
+                                .font(tokens.bodyFont(size: 10, weight: .medium))
+                                .foregroundColor(tokens.hudSecondaryInk.opacity(0.6))
+                            Text(String(
+                                format: "ai.settings.memory.archivedSummary".localized,
+                                state.archivedPersonalMemories.count
+                            ))
+                            .font(tokens.bodyFont(size: 10, weight: .medium))
+                            .foregroundColor(tokens.hudSecondaryInk)
+                            .lineLimit(1)
+                        }
+                    }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4.5)
                     .background(tokens.hudPrimaryInk.opacity(0.04))
                     .cornerRadius(controlRadius)
 
-                    Spacer()
+                    Spacer(minLength: 4)
+
+                    Button {
+                        state.isShowingMemoryBook = true
+                        store.activateDrawer(podId: "ai")
+                        Task {
+                            await state.previewMemorySleep()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "moon.stars")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text("ai.settings.memory.sleepReview".localized)
+                                .font(tokens.bodyFont(size: 10, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(palette.secondaryAccent)
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(palette.secondaryAccent.opacity(0.12))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .stroke(palette.secondaryAccent.opacity(0.30), lineWidth: 0.8)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("ai.settings.memory.sleepReviewHelp".localized)
+                    .accessibilityLabel("ai.settings.memory.sleepReviewHelp".localized)
 
                     Button {
                         state.isShowingMemoryBook = true
@@ -4150,6 +4272,7 @@ public struct AIAssistantPluginSettingsView: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                             Text("ai.settings.memory.openBook".localized)
                                 .font(tokens.bodyFont(size: 10, weight: .semibold))
+                                .lineLimit(1)
                         }
                         .foregroundColor(palette.primaryAccent)
                         .padding(.horizontal, 9)
@@ -4164,6 +4287,7 @@ public struct AIAssistantPluginSettingsView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .fixedSize(horizontal: true, vertical: false)
                     .help("ai.settings.memory.openBook".localized)
                     .accessibilityLabel("ai.settings.memory.openBook".localized)
                 }

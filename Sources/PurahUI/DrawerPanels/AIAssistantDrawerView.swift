@@ -1,6 +1,7 @@
 // Sources/PurahUI/DrawerPanels/AIAssistantDrawerView.swift
 import SwiftUI
 import AppKit
+import QuartzCore
 import UniformTypeIdentifiers
 import PurahCore
 
@@ -1551,37 +1552,281 @@ struct AIShimmerSingleLineView: View {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
-
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let phase = CGFloat((t.truncatingRemainder(dividingBy: 1.4)) / 1.4)
+        PurahAIShimmerBarRepresentable(
+            trackColor: ink.opacity(0.08),
+            accentColor: roleColor,
+            highlightColor: isDark ? tokens.innerSpecularBorder : roleColor,
+            cornerRadius: min(CGFloat(tokens.geometry.controlRadius), 3),
+            widthFraction: widthFraction,
+            isDark: isDark,
+            isAnimated: !reduceMotion
+        )
+        .frame(height: 6)
+        .allowsHitTesting(false)
+    }
+}
 
-            GeometryReader { geo in
-                let w = geo.size.width * widthFraction
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                        .fill(ink.opacity(0.08))
+private struct PurahAIShimmerBarRepresentable: NSViewRepresentable {
+    let trackColor: Color
+    let accentColor: Color
+    let highlightColor: Color
+    let cornerRadius: CGFloat
+    let widthFraction: CGFloat
+    let isDark: Bool
+    let isAnimated: Bool
 
-                    RoundedRectangle(cornerRadius: CGFloat(tokens.geometry.controlRadius), style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: max(0, phase - 0.25)),
-                                    .init(color: roleColor.opacity(0.40), location: phase),
-                                    .init(color: (isDark ? tokens.innerSpecularBorder : roleColor).opacity(0.65), location: min(1, phase + 0.1)),
-                                    .init(color: roleColor.opacity(0.40), location: min(1, phase + 0.2)),
-                                    .init(color: .clear, location: min(1, phase + 0.4))
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                }
-                .frame(width: w, height: 6)
-            }
-            .frame(height: 6)
+    func makeNSView(context: Context) -> AIShimmerBarLayerView {
+        let view = AIShimmerBarLayerView()
+        view.apply(
+            trackColor: trackColor,
+            accentColor: accentColor,
+            highlightColor: highlightColor,
+            cornerRadius: cornerRadius,
+            widthFraction: widthFraction,
+            isDark: isDark,
+            isAnimated: isAnimated
+        )
+        return view
+    }
+
+    func updateNSView(_ view: AIShimmerBarLayerView, context: Context) {
+        view.apply(
+            trackColor: trackColor,
+            accentColor: accentColor,
+            highlightColor: highlightColor,
+            cornerRadius: cornerRadius,
+            widthFraction: widthFraction,
+            isDark: isDark,
+            isAnimated: isAnimated
+        )
+    }
+}
+
+/// Pure Core Animation shimmer skeleton bar. Transparent, click-through, and
+/// driven on the render server via `CABasicAnimation` so leaving and re-entering
+/// a drawer during `Connecting…` never triggers per-frame SwiftUI invalidations.
+private final class AIShimmerBarLayerView: NSView {
+    private let trackLayer = CALayer()
+    private let sweepLayer = CAGradientLayer()
+
+    private var widthFraction: CGFloat = 0.72
+    private var barCornerRadius: CGFloat = 3
+    private var isAnimated: Bool = true
+
+    private var lastSize: CGSize = .zero
+    private var lastWidthFraction: CGFloat = -1
+    private var lastAnimated: Bool?
+    private var animationEpoch: CFTimeInterval = 0
+
+    private static let cycle: CFTimeInterval = 1.4
+    private static let animationKey = "aiShimmerSweep"
+
+    override var isOpaque: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+        layer?.masksToBounds = false
+
+        trackLayer.masksToBounds = true
+        trackLayer.cornerCurve = .continuous
+
+        sweepLayer.startPoint = CGPoint(x: 0, y: 0.5)
+        sweepLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        sweepLayer.locations = [0.0, 0.35, 0.5, 0.65, 1.0]
+
+        trackLayer.addSublayer(sweepLayer)
+        layer?.addSublayer(trackLayer)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func apply(
+        trackColor: Color,
+        accentColor: Color,
+        highlightColor: Color,
+        cornerRadius: CGFloat,
+        widthFraction: CGFloat,
+        isDark: Bool,
+        isAnimated: Bool
+    ) {
+        let clampedFraction = min(max(widthFraction, 0), 1)
+        let clampedRadius = min(max(cornerRadius, 0), 3)
+
+        let resolvedColors = Self.resolveColors(
+            track: trackColor,
+            accent: accentColor,
+            highlight: highlightColor,
+            isDark: isDark
+        )
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.backgroundColor = NSColor.clear.cgColor
+        trackLayer.backgroundColor = resolvedColors.track
+        trackLayer.cornerRadius = clampedRadius
+        sweepLayer.colors = [
+            NSColor.clear.cgColor,
+            resolvedColors.accent40,
+            resolvedColors.highlight65,
+            resolvedColors.accent40,
+            NSColor.clear.cgColor
+        ]
+        CATransaction.commit()
+
+        let layoutChanged = self.widthFraction != clampedFraction
+            || self.barCornerRadius != clampedRadius
+            || self.isAnimated != isAnimated
+
+        self.widthFraction = clampedFraction
+        self.barCornerRadius = clampedRadius
+        self.isAnimated = isAnimated
+
+        if layoutChanged {
+            needsLayout = true
+            layoutSubtreeIfNeeded()
         }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            sweepLayer.removeAnimation(forKey: Self.animationKey)
+            animationEpoch = 0
+            lastAnimated = nil
+        } else {
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        let size = bounds.size
+        let trackWidth = max(0, size.width * widthFraction)
+        let trackHeight = max(0, size.height)
+        let sweepWidth = max(trackWidth * 0.65, 24)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trackLayer.frame = CGRect(x: 0, y: 0, width: trackWidth, height: trackHeight)
+        trackLayer.cornerRadius = min(barCornerRadius, trackHeight / 2)
+        sweepLayer.bounds = CGRect(x: 0, y: 0, width: sweepWidth, height: trackHeight)
+        CATransaction.commit()
+
+        guard window != nil else {
+            sweepLayer.removeAnimation(forKey: Self.animationKey)
+            animationEpoch = 0
+            lastAnimated = nil
+            return
+        }
+
+        let sizeChanged = size != lastSize
+        let fractionChanged = widthFraction != lastWidthFraction
+        let animationChanged = lastAnimated != isAnimated
+        let animationMissing = isAnimated && sweepLayer.animation(forKey: Self.animationKey) == nil
+
+        guard sizeChanged || fractionChanged || animationChanged || animationMissing else {
+            return
+        }
+
+        let phase = animationChanged ? 0 : currentAnimationPhase()
+        lastSize = size
+        lastWidthFraction = widthFraction
+        lastAnimated = isAnimated
+        installAnimation(trackWidth: trackWidth, trackHeight: trackHeight, sweepWidth: sweepWidth, phase: phase)
+    }
+
+    private func currentAnimationPhase() -> Double {
+        guard isAnimated,
+              lastAnimated == true,
+              animationEpoch > 0,
+              sweepLayer.animation(forKey: Self.animationKey) != nil else {
+            return 0
+        }
+        let elapsed = max(CACurrentMediaTime() - animationEpoch, 0)
+        return elapsed.truncatingRemainder(dividingBy: Self.cycle) / Self.cycle
+    }
+
+    private func installAnimation(
+        trackWidth: CGFloat,
+        trackHeight: CGFloat,
+        sweepWidth: CGFloat,
+        phase: Double
+    ) {
+        sweepLayer.removeAnimation(forKey: Self.animationKey)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        guard isAnimated, trackWidth > 0, trackHeight > 0 else {
+            animationEpoch = 0
+            sweepLayer.opacity = 0.45
+            sweepLayer.position = CGPoint(x: trackWidth / 2, y: trackHeight / 2)
+            return
+        }
+
+        sweepLayer.opacity = 1.0
+
+        let anim = CABasicAnimation(keyPath: "position.x")
+        anim.fromValue = -sweepWidth / 2
+        anim.toValue = trackWidth + sweepWidth / 2
+        anim.duration = Self.cycle
+        anim.repeatCount = .infinity
+        anim.timingFunction = CAMediaTimingFunction(name: .linear)
+        anim.isRemovedOnCompletion = false
+        anim.timeOffset = phase * Self.cycle
+        sweepLayer.position = CGPoint(x: trackWidth + sweepWidth / 2, y: trackHeight / 2)
+        sweepLayer.add(anim, forKey: Self.animationKey)
+        animationEpoch = CACurrentMediaTime() - phase * Self.cycle
+    }
+
+    private struct ResolvedColors {
+        let track: CGColor
+        let accent40: CGColor
+        let highlight65: CGColor
+    }
+
+    private static func resolveColors(
+        track: Color,
+        accent: Color,
+        highlight: Color,
+        isDark: Bool
+    ) -> ResolvedColors {
+        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        var resolvedTrack = NSColor.clear.cgColor
+        var resolvedAccent40 = NSColor.clear.cgColor
+        var resolvedHighlight65 = NSColor.clear.cgColor
+
+        let extract: () -> Void = {
+            let nsTrack = NSColor(track)
+            resolvedTrack = (nsTrack.usingColorSpace(.sRGB) ?? nsTrack).cgColor
+
+            let nsAccent = NSColor(accent.opacity(0.40))
+            resolvedAccent40 = (nsAccent.usingColorSpace(.sRGB) ?? nsAccent).cgColor
+
+            let nsHighlight = NSColor(highlight.opacity(0.65))
+            resolvedHighlight65 = (nsHighlight.usingColorSpace(.sRGB) ?? nsHighlight).cgColor
+        }
+
+        if let appearance {
+            appearance.performAsCurrentDrawingAppearance(extract)
+        } else {
+            extract()
+        }
+
+        return ResolvedColors(
+            track: resolvedTrack,
+            accent40: resolvedAccent40,
+            highlight65: resolvedHighlight65
+        )
     }
 }
 

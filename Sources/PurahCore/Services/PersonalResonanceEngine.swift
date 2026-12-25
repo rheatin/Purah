@@ -399,6 +399,150 @@ public enum PersonalResonanceEngine {
         return header + lines.joined(separator: "\n") + footer
     }
 
+    // MARK: - Shared Similarity & Embedding Helpers (Sleep / Crystal Reuse)
+
+    internal struct TextSimilarityProfile: Sendable {
+        let rawText: String
+        let normalized: String
+        let anchorSet: Set<String>
+        let charBigrams: Set<String>
+        let language: NLLanguage?
+        let unitVector: [Float]?
+    }
+
+    internal static func makeSimilarityProfile(
+        for text: String,
+        includeEmbedding: Bool = true
+    ) -> TextSimilarityProfile {
+        let normalized = normalizeText(text)
+        let tokens = tokenize(normalized)
+        let anchorSet = tokens.anchorTokens.isEmpty ? tokens.tokenSet : Set(tokens.anchorTokens)
+        let charBigrams = makeCharacterBigrams(normalized)
+
+        var resolvedLang: NLLanguage? = nil
+        var unitVec: [Float]? = nil
+        if includeEmbedding, normalized.count >= 2, let resolved = resolveSentenceEmbedding(for: text) {
+            resolvedLang = resolved.language
+            unitVec = embeddingCache.unitVector(
+                for: String(text.prefix(320)),
+                language: resolved.language,
+                using: resolved.embedding,
+                cacheResult: true
+            )
+        }
+
+        return TextSimilarityProfile(
+            rawText: String(text.prefix(320)),
+            normalized: normalized,
+            anchorSet: anchorSet,
+            charBigrams: charBigrams,
+            language: resolvedLang,
+            unitVector: unitVec
+        )
+    }
+
+    internal static func pairwiseSimilarity(
+        _ lhs: TextSimilarityProfile,
+        _ rhs: TextSimilarityProfile
+    ) -> Double {
+        if lhs.normalized.isEmpty || rhs.normalized.isEmpty {
+            return 0.0
+        }
+        if lhs.normalized == rhs.normalized {
+            return 1.0
+        }
+
+        let tokenJaccard = jaccardSimilarity(lhs.anchorSet, rhs.anchorSet)
+        let bigramDice = diceSimilarity(lhs.charBigrams, rhs.charBigrams)
+        let lexicalSim = max(tokenJaccard, 0.45 * tokenJaccard + 0.55 * bigramDice)
+
+        let embeddingSim: Double?
+        if let langA = lhs.language, let langB = rhs.language, langA == langB,
+           let vecA = lhs.unitVector, let vecB = rhs.unitVector {
+            embeddingSim = SentenceEmbeddingCache.cosineSimilarity(vecA, vecB)
+        } else if let langA = lhs.language,
+                  let vecA = lhs.unitVector,
+                  let embA = embeddingCache.embedding(for: langA),
+                  let vecBInA = embeddingCache.unitVector(
+                    for: rhs.rawText,
+                    language: langA,
+                    using: embA,
+                    cacheResult: true
+                  ) {
+            embeddingSim = SentenceEmbeddingCache.cosineSimilarity(vecA, vecBInA)
+        } else {
+            embeddingSim = nil
+        }
+
+        guard let embeddingSim else {
+            return min(1.0, max(0.0, lexicalSim))
+        }
+
+        let blended = 0.45 * lexicalSim + 0.55 * embeddingSim
+        if lexicalSim >= 0.90 {
+            return min(1.0, max(lexicalSim, blended))
+        }
+        if embeddingSim >= 0.72 && lexicalSim >= 0.20 {
+            // Allow semantic cluster formation in [0.72, 0.92] for LLM synthesis,
+            // while requiring high lexical similarity to cross the 0.94 auto-merge bar.
+            return min(0.92, max(blended, embeddingSim))
+        }
+        return min(1.0, max(0.0, blended))
+    }
+
+    internal static func cachedSentenceCosineSimilarity(_ textA: String, _ textB: String) -> Double? {
+        guard !textA.isEmpty, !textB.isEmpty else { return nil }
+        guard let resolved = resolveSentenceEmbedding(for: textA) else { return nil }
+        guard let vecA = embeddingCache.unitVector(
+            for: String(textA.prefix(320)),
+            language: resolved.language,
+            using: resolved.embedding,
+            cacheResult: true
+        ),
+        let vecB = embeddingCache.unitVector(
+            for: String(textB.prefix(320)),
+            language: resolved.language,
+            using: resolved.embedding,
+            cacheResult: true
+        ) else {
+            return nil
+        }
+        return SentenceEmbeddingCache.cosineSimilarity(vecA, vecB)
+    }
+
+    private static func makeCharacterBigrams(_ normalized: String) -> Set<String> {
+        let scalars: [Unicode.Scalar] = normalized.unicodeScalars.filter {
+            isCJKScalar($0) || CharacterSet.alphanumerics.contains($0)
+        }
+        guard scalars.count >= 2 else {
+            return scalars.isEmpty ? [] : [String(scalars[0])]
+        }
+        var set = Set<String>()
+        set.reserveCapacity(scalars.count)
+        for i in 0..<(scalars.count - 1) {
+            var bigram = ""
+            bigram.unicodeScalars.append(scalars[i])
+            bigram.unicodeScalars.append(scalars[i + 1])
+            set.insert(bigram)
+        }
+        return set
+    }
+
+    private static func jaccardSimilarity(_ a: Set<String>, _ b: Set<String>) -> Double {
+        guard !a.isEmpty || !b.isEmpty else { return 0.0 }
+        let intersectionCount = a.intersection(b).count
+        let unionCount = a.count + b.count - intersectionCount
+        guard unionCount > 0 else { return 0.0 }
+        return Double(intersectionCount) / Double(unionCount)
+    }
+
+    private static func diceSimilarity(_ a: Set<String>, _ b: Set<String>) -> Double {
+        let total = a.count + b.count
+        guard total > 0 else { return 0.0 }
+        let intersectionCount = a.intersection(b).count
+        return Double(2 * intersectionCount) / Double(total)
+    }
+
     // MARK: - Tokenization & Scoring Helpers
 
     private static func normalizeText(_ raw: String) -> String {
@@ -599,12 +743,23 @@ public enum PersonalResonanceEngine {
     }
 
     private static func resolveSentenceEmbedding(for text: String) -> (language: NLLanguage, embedding: NLEmbedding)? {
+        let cjkCount = text.unicodeScalars.reduce(into: 0) { count, scalar in
+            if isCJKScalar(scalar) { count += 1 }
+        }
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)
-        guard let lang = recognizer.dominantLanguage,
-              let embedding = embeddingCache.embedding(for: lang) else {
-            return nil
+        if let lang = recognizer.dominantLanguage {
+            if lang == .english && cjkCount >= 4,
+               let zhEmbedding = embeddingCache.embedding(for: .simplifiedChinese) {
+                return (.simplifiedChinese, zhEmbedding)
+            }
+            if let embedding = embeddingCache.embedding(for: lang) {
+                return (lang, embedding)
+            }
         }
-        return (lang, embedding)
+        if cjkCount >= 2, let zhEmbedding = embeddingCache.embedding(for: .simplifiedChinese) {
+            return (.simplifiedChinese, zhEmbedding)
+        }
+        return nil
     }
 }

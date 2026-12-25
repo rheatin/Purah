@@ -67,10 +67,12 @@ public struct BottomAnchorMaxYPreferenceKey: PreferenceKey {
 /// Floating circular scroll-to-bottom button matching the Purah design system.
 public struct FloatingScrollToBottomButton: View {
     public let accentColor: Color
+    public let compact: Bool
     public let action: () -> Void
 
-    public init(accentColor: Color, action: @escaping () -> Void) {
+    public init(accentColor: Color, compact: Bool = false, action: @escaping () -> Void) {
         self.accentColor = accentColor
+        self.compact = compact
         self.action = action
     }
     @Environment(\.colorScheme) private var colorScheme
@@ -80,26 +82,92 @@ public struct FloatingScrollToBottomButton: View {
 
     public var body: some View {
         let effectiveAccent = accentColor.adaptiveInk(for: tokens.colorScheme)
+        let diameter: CGFloat = compact ? 20 : 26
+        let iconSize: CGFloat = compact ? 8.5 : 10
+        let outerPadding: CGFloat = compact ? 6 : 10
         Button(action: action) {
             ZStack {
                 Circle()
                     .fill(tokens.surface2)
-                    .frame(width: 26, height: 26)
+                    .frame(width: diameter, height: diameter)
                 Circle()
                     .fill(tokens.controlElevatedFill)
-                    .frame(width: 26, height: 26)
+                    .frame(width: diameter, height: diameter)
                 Circle()
                     .stroke(effectiveAccent.opacity(0.75), lineWidth: 1.2)
-                    .frame(width: 26, height: 26)
+                    .frame(width: diameter, height: diameter)
                 Image(systemName: "arrow.down")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: iconSize, weight: .bold))
                     .foregroundColor(effectiveAccent)
             }
             .shadow(color: tokens.contactShadow, radius: 4, x: 0, y: 2)
         }
         .buttonStyle(.plain)
-        .padding(10)
+        .help("Scroll to bottom")
+        .accessibilityLabel("Scroll to bottom")
+        .padding(outerPadding)
         .transition(.opacity.combined(with: .scale(scale: 0.85)))
+    }
+}
+
+/// Equatable wrapper around `InteractiveMarkdownPreviewView(...).inlineDocumentBody()`
+/// that compares only value inputs (ignoring closure references) so historical AI turns
+/// are skipped by SwiftUI's diff engine while newer turns stream.
+public struct CachedInlineMarkdownView: View, Equatable {
+    public let markdown: String
+    public let fontSize: CGFloat
+    public let accentColor: Color
+    public let isDark: Bool
+    public let themePackId: String
+    public let rendersChecklists: Bool
+    public let assetsDirectory: URL?
+    public let onToggleChecklist: ((Int) -> Void)?
+    public let onRequestEdit: (() -> Void)?
+
+    public init(
+        markdown: String,
+        fontSize: CGFloat = 11.5,
+        accentColor: Color,
+        isDark: Bool,
+        themePackId: String = "",
+        rendersChecklists: Bool? = nil,
+        assetsDirectory: URL? = nil,
+        onToggleChecklist: ((Int) -> Void)? = nil,
+        onRequestEdit: (() -> Void)? = nil
+    ) {
+        self.markdown = markdown
+        self.fontSize = fontSize
+        self.accentColor = accentColor
+        self.isDark = isDark
+        self.themePackId = themePackId
+        self.rendersChecklists = rendersChecklists ?? (onToggleChecklist != nil)
+        self.assetsDirectory = assetsDirectory
+        self.onToggleChecklist = onToggleChecklist
+        self.onRequestEdit = onRequestEdit
+    }
+
+    nonisolated public static func == (lhs: CachedInlineMarkdownView, rhs: CachedInlineMarkdownView) -> Bool {
+        lhs.markdown == rhs.markdown
+            && lhs.fontSize == rhs.fontSize
+            && lhs.accentColor == rhs.accentColor
+            && lhs.isDark == rhs.isDark
+            && lhs.themePackId == rhs.themePackId
+            && lhs.rendersChecklists == rhs.rendersChecklists
+            && lhs.assetsDirectory == rhs.assetsDirectory
+    }
+
+    public var body: some View {
+        InteractiveMarkdownPreviewView(
+            markdown: markdown,
+            fontSize: fontSize,
+            accentColor: accentColor,
+            showsScrollToBottomButton: false,
+            autoFollowTail: false,
+            assetsDirectory: assetsDirectory,
+            onToggleChecklist: rendersChecklists ? onToggleChecklist : nil,
+            onRequestEdit: onRequestEdit
+        )
+        .inlineDocumentBody()
     }
 }
 
@@ -116,10 +184,7 @@ public struct InteractiveMarkdownPreviewView: View {
     public let onRequestEdit: (() -> Void)?
     private let rendersInlineDocument: Bool
 
-    @State private var followsTail: Bool = true
-    @State private var isScrolledUp: Bool = false
-    @State private var isHoveringScrollArea: Bool = false
-    @State private var scrollMonitor: Any? = nil
+    @State private var scrollController: TailFollowScrollController
 
     @Environment(\.colorScheme) private var colorScheme
     private var tokens: PurahSurfaceTokens {
@@ -154,7 +219,7 @@ public struct InteractiveMarkdownPreviewView: View {
         self.onToggleChecklist = onToggleChecklist
         self.onRequestEdit = onRequestEdit
         self.rendersInlineDocument = rendersInlineDocument
-        self._followsTail = State(initialValue: autoFollowTail)
+        self._scrollController = State(initialValue: TailFollowScrollController(followsTail: autoFollowTail))
     }
 
     public init(
@@ -253,119 +318,81 @@ public struct InteractiveMarkdownPreviewView: View {
 
     @ViewBuilder
     private var scrollableDocumentContent: some View {
-        GeometryReader { outerGeo in
-            ScrollViewReader { scrollProxy in
-                ZStack(alignment: .bottomTrailing) {
-                    // Long-form document preview: the reader needs to know
-                    // there is more below, so it keeps overlay indicators.
-                    PurahScrollableBody(indicators: .automatic) {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            let blocks = Self.parseBlocks(from: markdown)
-                            if blocks.isEmpty || blocks.allSatisfy({ isBlockEmpty($0) }) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "pencil.line")
-                                        .font(.system(size: 11))
-                                        .foregroundColor(accentColor.opacity(0.75))
-                                    Text("notes.empty".localized)
-                                        .font(tokens.displayFont(size: 11, weight: .regular))
-                                        .tracking(tokens.titleTracking)
-                                        .foregroundColor(tokens.hudSecondaryInk.opacity(0.5))
-                                }
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            } else {
-                                ForEach(blocks) { block in
-                                    renderBlock(block)
-                                        .textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
+        ScrollViewReader { scrollProxy in
+            ZStack(alignment: .bottomTrailing) {
+                // Long-form document preview: the reader needs to know
+                // there is more below, so it keeps overlay indicators.
+                PurahScrollableBody(indicators: .automatic) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        let blocks = Self.parseBlocks(from: markdown)
+                        if blocks.isEmpty || blocks.allSatisfy({ isBlockEmpty($0) }) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "pencil.line")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(accentColor.opacity(0.75))
+                                Text("notes.empty".localized)
+                                    .font(tokens.displayFont(size: 11, weight: .regular))
+                                    .tracking(tokens.titleTracking)
+                                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.5))
                             }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            ForEach(blocks) { block in
+                                renderBlock(block)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
 
-                            Color.clear
-                                .frame(height: 1)
-                                .id("markdownBottomAnchor")
-                                .background(
-                                    GeometryReader { geo in
-                                        Color.clear.preference(
-                                            key: BottomAnchorMaxYPreferenceKey.self,
-                                            value: geo.frame(in: .named("markdownPreviewScroll")).maxY
-                                        )
-                                    }
-                                )
-                        }
-                        .modifier(
-                            PurahInlineCodeTextRendererModifier(
-                                isDark: colorScheme == .dark,
-                                capsuleRadius: max(2, CGFloat(tokens.geometry.controlRadius) - 2)
-                            )
+                        Color.clear
+                            .frame(height: 1)
+                            .id("markdownBottomAnchor")
+                    }
+                    .modifier(
+                        PurahInlineCodeTextRendererModifier(
+                            isDark: colorScheme == .dark,
+                            capsuleRadius: max(2, CGFloat(tokens.geometry.controlRadius) - 2)
                         )
-                        .textSelection(.enabled)
-                        .padding(6)
-                        .frame(maxWidth: .infinity, minHeight: max(80, outerGeo.size.height), alignment: .topLeading)
-                        .background {
-                            if let onRequestEdit {
-                                Color.clear
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        onRequestEdit()
-                                    }
-                            }
+                    )
+                    .textSelection(.enabled)
+                    .padding(6)
+                    .frame(maxWidth: .infinity, minHeight: 80, alignment: .topLeading)
+                    .background {
+                        if let onRequestEdit {
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    onRequestEdit()
+                                }
                         }
                     }
-                    .coordinateSpace(name: "markdownPreviewScroll")
-                    .onHover { hovering in
-                        isHoveringScrollArea = hovering
+                }
+                .background {
+                    if let onRequestEdit {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                onRequestEdit()
+                            }
                     }
-                    .onPreferenceChange(BottomAnchorMaxYPreferenceKey.self) { bottomMaxY in
-                        guard showsScrollToBottomButton || autoFollowTail else { return }
-                        guard bottomMaxY > 0 && outerGeo.size.height > 0 else { return }
-                        if bottomMaxY > outerGeo.size.height + 24 {
-                            withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                isScrolledUp = true
-                            }
-                        } else if bottomMaxY <= outerGeo.size.height + 14 {
-                            withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                isScrolledUp = false
-                            }
-                            if autoFollowTail {
-                                followsTail = true
-                            }
-                        }
-                    }
-                    .onChange(of: markdown) { _, _ in
-                        if autoFollowTail && followsTail {
+                }
+                .purahTailFollow(
+                    controller: scrollController,
+                    isEnabled: showsScrollToBottomButton || autoFollowTail
+                )
+                .onChange(of: markdown) { _, _ in
+                    if autoFollowTail && scrollController.shouldAutoScrollOnContentUpdate {
+                        scrollController.performProgrammaticScrollToBottom(animated: false) {
                             scrollProxy.scrollTo("markdownBottomAnchor", anchor: .bottom)
                         }
                     }
-                    .onAppear {
-                        if (showsScrollToBottomButton || autoFollowTail),
-                           !PurahWorkspaceStore.isTestingEnvironment,
-                           scrollMonitor == nil {
-                            scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-                                if isHoveringScrollArea && event.scrollingDeltaY > 1.0 {
-                                    followsTail = false
-                                    withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                        isScrolledUp = true
-                                    }
-                                }
-                                return event
-                            }
-                        }
-                    }
-                    .onDisappear {
-                        if let monitor = scrollMonitor {
-                            NSEvent.removeMonitor(monitor)
-                            scrollMonitor = nil
-                        }
-                    }
+                }
 
-                    if showsScrollToBottomButton && isScrolledUp {
-                        FloatingScrollToBottomButton(accentColor: accentColor) {
-                            withAnimation(PurahMotionPolicy.surfaceSoft) {
-                                followsTail = true
-                                isScrolledUp = false
-                                scrollProxy.scrollTo("markdownBottomAnchor", anchor: .bottom)
-                            }
+                if showsScrollToBottomButton && scrollController.showsJumpToBottom {
+                    FloatingScrollToBottomButton(accentColor: accentColor) {
+                        scrollController.jumpToBottom {
+                            scrollProxy.scrollTo("markdownBottomAnchor", anchor: .bottom)
                         }
                     }
                 }
@@ -1844,6 +1871,58 @@ public struct MarkdownTableView: View {
     }
 }
 
+@MainActor
+private enum MarkdownCodeHighlightCache {
+    private final class Entry {
+        let code: String
+        let attributed: AttributedString
+
+        init(code: String, attributed: AttributedString) {
+            self.code = code
+            self.attributed = attributed
+        }
+    }
+
+    private static let cache: NSCache<NSString, Entry> = {
+        let c = NSCache<NSString, Entry>()
+        c.countLimit = 96
+        return c
+    }()
+
+    static func lookup(
+        isDark: Bool,
+        themePackId: String,
+        language: String,
+        code: String
+    ) -> AttributedString? {
+        let key = cacheKey(isDark: isDark, themePackId: themePackId, language: language, code: code)
+        guard let entry = cache.object(forKey: key), entry.code == code else {
+            return nil
+        }
+        return entry.attributed
+    }
+
+    static func store(
+        _ attributed: AttributedString,
+        isDark: Bool,
+        themePackId: String,
+        language: String,
+        code: String
+    ) {
+        let key = cacheKey(isDark: isDark, themePackId: themePackId, language: language, code: code)
+        cache.setObject(Entry(code: code, attributed: attributed), forKey: key)
+    }
+
+    private static func cacheKey(
+        isDark: Bool,
+        themePackId: String,
+        language: String,
+        code: String
+    ) -> NSString {
+        "\(isDark)|\(themePackId)|\(language)|\(code.hashValue)|\(code.count)" as NSString
+    }
+}
+
 public struct MarkdownCodeBlockView: View {
     public let language: String
     public let code: String
@@ -1861,6 +1940,17 @@ public struct MarkdownCodeBlockView: View {
     }
 
     private func highlightedCode() -> AttributedString {
+        let isDark = tokens.isDark
+        let themePackId = ThemeManager.shared.activeThemePackId
+        if let cached = MarkdownCodeHighlightCache.lookup(
+            isDark: isDark,
+            themePackId: themePackId,
+            language: language,
+            code: code
+        ) {
+            return cached
+        }
+
         let typography = NotesEditorTypography.resolve(
             tokens: tokens,
             overrideFontFamily: nil,
@@ -1874,7 +1964,7 @@ public struct MarkdownCodeBlockView: View {
             code,
             typography: typography,
             ink: ink,
-            isDark: tokens.isDark
+            isDark: isDark
         )
 
         var result = AttributedString()
@@ -1895,6 +1985,13 @@ public struct MarkdownCodeBlockView: View {
             }
             result += run
         }
+        MarkdownCodeHighlightCache.store(
+            result,
+            isDark: isDark,
+            themePackId: themePackId,
+            language: language,
+            code: code
+        )
         return result
     }
 
@@ -1964,6 +2061,27 @@ public struct MarkdownCodeBlockView: View {
     }
 }
 
+@MainActor
+private enum MarkdownLocalImageCache {
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 48
+        return c
+    }()
+
+    static func image(for url: URL) -> NSImage? {
+        let key = url.path as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+        guard let loaded = NSImage(contentsOf: url) else {
+            return nil
+        }
+        cache.setObject(loaded, forKey: key)
+        return loaded
+    }
+}
+
 /// Renders a local note image (`![alt](path)`) inline inside `InteractiveMarkdownPreviewView`,
 /// resolving relative paths strictly within `assetsDirectory` and falling back gracefully
 /// when the file is missing or fails safe-path validation.
@@ -1998,7 +2116,7 @@ public struct MarkdownLocalImageView: View {
         ) else {
             return nil
         }
-        return NSImage(contentsOf: url)
+        return MarkdownLocalImageCache.image(for: url)
     }
 
     public var fallbackDisplayText: String {
