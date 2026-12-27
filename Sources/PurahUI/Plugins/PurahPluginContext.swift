@@ -177,7 +177,7 @@ public struct PurahPluginContext: Sendable {
         self.accentColor = accentColor
         self.palette = palette
         self.storage = storage ?? ScopedPluginStorage(pluginId: pod.id)
-        self.fileStorage = fileStorage ?? PurahPluginFileStorage(pluginId: pod.id)
+        self.fileStorage = fileStorage ?? PurahPluginFileStorage.cached(pluginId: pod.id)
         self.visibleSubItemIds = visibleSubItemIds
         self._store = store
         self.requestExpand = requestExpand

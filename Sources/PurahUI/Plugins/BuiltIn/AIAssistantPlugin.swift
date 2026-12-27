@@ -208,16 +208,19 @@ public struct AIAssistantPlugin: PurahPodPlugin {
     }
 
     private func configuredModelName(for kind: AIProviderKind) -> String? {
-        guard state.selectedProvider == kind else {
-            return AISettingsSnapshot.resolve(
-                provider: kind,
-                cli: state.selectedCLI,
-                openAIModel: state.openAIModel,
-                anthropicModel: state.anthropicModel,
-                ollamaModel: state.ollamaModel
-            ).model
+        switch kind {
+        case .httpOpenAI:
+            return state.activeHTTPProfile(for: .openAICompatible).model
+        case .httpAnthropic:
+            return state.activeHTTPProfile(for: .anthropic).model
+        case .httpOllama:
+            return state.ollamaModel
+        case .localCLI:
+            let trimmed = state.cliModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        case .appleIntelligence:
+            return nil
         }
-        return state.currentSettingsSnapshot.model
     }
 
     public func makeHeaderTrailingView(context: PurahPluginContext) -> AnyView? {

@@ -649,7 +649,107 @@ struct ComposerPerformanceTests {
         #expect(shortWindow.hiddenCount == 4)
     }
 
-    @Test("AIAssistantThreadView mounts and re-opens a 30-message 74KB thread (with 40,364-char message) inside NSWindow cleanly and quickly")
+    @Test("Two-phase timeline windowing bounds Phase 0 (hydrated: false) to <= 2 messages and tight preview budget while Phase 1 expands to 16-message / 12,000-char window")
+    func testTwoPhaseTimelineHydrationWindowingAndPreviewBudget() {
+        let messages = Self.makeMacBookAir74KBThread()
+        #expect(messages.count == 30)
+
+        // Phase 0 (Frame 0 before 320ms hydration): at most 2 latest messages (latest user + latest assistant).
+        let phase0 = AIAssistantThreadView.windowedTimelineMessages(
+            from: messages,
+            showAll: false,
+            hasScrollTarget: false,
+            hydrated: false
+        )
+        #expect(phase0.displayed.count == AIAssistantThreadView.initialFrameMessageLimit)
+        #expect(phase0.displayed.count <= 2)
+        #expect(phase0.hiddenCount == messages.count - 2)
+        #expect(phase0.displayed.first?.id == messages[messages.count - 2].id)
+        #expect(phase0.displayed.last?.id == messages.last?.id)
+
+        let phase0PreviewCap = min(
+            AIAssistantThreadView.megaMessagePreviewLength,
+            AIAssistantThreadView.initialFrameMegaMessagePreviewLength
+        )
+        let phase0Chars = phase0.displayed.reduce(0) { partial, msg in
+            partial + min(msg.content.count, phase0PreviewCap)
+        }
+        #expect(phase0Chars <= AIAssistantThreadView.initialFrameCharBudget)
+        #expect(phase0PreviewCap == 1_800)
+
+        let lastMega = messages.last!.content
+        let phase0Preview = AIAssistantThreadView.megaMessagePreview(for: lastMega, maxLength: phase0PreviewCap)
+        #expect(phase0Preview.count <= phase0PreviewCap + 4) // allows closing "\n```" fence
+
+        // Phase 1 (after hydration): expands to full 16-message / 12,000-char budget.
+        let phase1 = AIAssistantThreadView.windowedTimelineMessages(
+            from: messages,
+            showAll: false,
+            hasScrollTarget: false,
+            hydrated: true
+        )
+        #expect(phase1.displayed.count > phase0.displayed.count)
+        #expect(phase1.displayed.count <= AIAssistantThreadView.eagerTimelineWindowLimit)
+
+        // Even when hydrated == false, explicit showAll or scroll target still bypasses Phase 0 cap.
+        let phase0Targeted = AIAssistantThreadView.windowedTimelineMessages(
+            from: messages,
+            showAll: false,
+            hasScrollTarget: true,
+            hydrated: false
+        )
+        #expect(phase0Targeted.displayed.count == 30)
+        #expect(phase0Targeted.hiddenCount == 0)
+
+        // Short 20-message thread: Phase 0 mounts 2, Phase 1 mounts 16.
+        let shortMessages = (0..<20).map { i in
+            AIChatMessage(role: i.isMultiple(of: 2) ? .user : .assistant, content: "Short turn \(i) message.")
+        }
+        let shortPhase0 = AIAssistantThreadView.windowedTimelineMessages(
+            from: shortMessages,
+            showAll: false,
+            hasScrollTarget: false,
+            hydrated: false
+        )
+        let shortPhase1 = AIAssistantThreadView.windowedTimelineMessages(
+            from: shortMessages,
+            showAll: false,
+            hasScrollTarget: false,
+            hydrated: true
+        )
+        #expect(shortPhase0.displayed.count == 2)
+        #expect(shortPhase0.hiddenCount == 18)
+        #expect(shortPhase1.displayed.count == 16)
+        #expect(shortPhase1.hiddenCount == 4)
+    }
+
+    @Test("AIAssistantPlugin headerAttribution performs zero SecretStore reads across all providers")
+    func testHeaderAttributionZeroSecretStoreReads() throws {
+        let secretSpy = CountingSecretStore()
+        let env = try makeIsolatedState(prefix: "header_no_secret", secretStore: secretSpy)
+        defer {
+            env.defaults.removePersistentDomain(forName: env.suiteName)
+            try? FileManager.default.removeItem(at: env.tempDir)
+        }
+        let state = env.state
+        let plugin = AIAssistantPlugin(state: state)
+
+        state.openAIModel = "gpt-4o-mini"
+        state.anthropicModel = "claude-3-7-sonnet"
+        state.ollamaModel = "llama3.2"
+        state.cliModel = "o4-mini"
+
+        secretSpy.resetReadCount()
+        for provider in AIProviderKind.allCases {
+            state.selectedProvider = provider
+            let attr = plugin.headerAttribution()
+            #expect(!attr.label.isEmpty)
+            #expect(!attr.fullName.isEmpty)
+        }
+        #expect(secretSpy.readCount == 0, "Header pill attribution must never read SecretStore (got \(secretSpy.readCount) reads)")
+    }
+
+    @Test("AIAssistantThreadView mounts and re-opens a 30-message 74KB thread (with 40,364-char message) inside NSWindow cleanly in < 50ms and preserves Connecting… streaming turn")
     func testHoverOpenAndReopen74KBThreadBenchmark() throws {
         InteractiveMarkdownPreviewView.resetParseBlockCacheForTesting()
 
@@ -709,16 +809,38 @@ struct ComposerPerformanceTests {
             return (ms, fitting)
         }
 
-        // First open (cold markdown cache, mega-message folded, char-budgeted eager window)
+        // First open (cold markdown cache, Phase-0 2-message frame, tight 1,800-char preview)
         let initial = measureWindowMount()
         #expect(initial.fitting.width.isFinite && initial.fitting.height.isFinite)
         #expect(initial.fitting.width <= size.width + 1.0, "Horizontal overflow on 74KB thread: \(initial.fitting.width)")
-        #expect(initial.elapsedMs < 600.0, "Initial hover-open of 74KB thread took \(initial.elapsedMs)ms (expected < 600ms)")
+        #expect(initial.elapsedMs < 250.0, "Initial hover-open of 74KB thread took \(initial.elapsedMs)ms (expected < 250ms)")
 
-        // Second open (warm NSCache — simulates hover-close then hover-reopen)
+        // Second open (warm NSCache — simulates hover-close then hover-reopen Frame 0)
         let reopen = measureWindowMount()
         #expect(reopen.fitting.width <= size.width + 1.0)
-        #expect(reopen.elapsedMs < 400.0, "Re-open of 74KB thread took \(reopen.elapsedMs)ms (expected < 400ms)")
+        #expect(reopen.elapsedMs < 50.0, "Frame-0 reopen of 74KB thread took \(reopen.elapsedMs)ms (expected < 50ms)")
+
+        // Re-entry during active "Connecting…" streaming turn keeps latest user + streaming placeholder in Phase-0 window.
+        if let sIdx = state.sessions.firstIndex(where: { $0.id == state.activeSessionId }) {
+            state.sessions[sIdx].messages.append(AIChatMessage(role: .user, content: "Follow-up streaming prompt"))
+            state.sessions[sIdx].messages.append(AIChatMessage(role: .assistant, content: ""))
+        }
+        state.isStreaming = true
+        state.liveStatusText = "Connecting…"
+        let streamingPhase0 = AIAssistantThreadView.windowedTimelineMessages(
+            from: state.activeSession?.messages ?? [],
+            showAll: false,
+            hasScrollTarget: false,
+            hydrated: false
+        )
+        #expect(streamingPhase0.displayed.count == 2)
+        #expect(streamingPhase0.displayed.first?.role == .user)
+        #expect(streamingPhase0.displayed.last?.role == .assistant)
+        let streamingReopen = measureWindowMount()
+        #expect(streamingReopen.fitting.width <= size.width + 1.0)
+        #expect(streamingReopen.elapsedMs < 50.0, "Streaming Connecting… reopen took \(streamingReopen.elapsedMs)ms (expected < 50ms)")
+        state.isStreaming = false
+        state.liveStatusText = nil
     }
 
     private static func makeMegaMarkdown(targetChars: Int) -> String {

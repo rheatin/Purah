@@ -11,13 +11,13 @@ public struct PurahPluginFileStorage: Sendable {
     public let rootDirectory: URL
     public let dataDirectory: URL
     public let cacheDirectory: URL
+    private let _assetsDirectory: URL
 
     public var baseDirectory: URL { rootDirectory }
 
     public var assetsDirectory: URL {
-        let dir = rootDirectory.appendingPathComponent("assets", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        Self.ensureDirectory(_assetsDirectory)
+        return _assetsDirectory
     }
 
     public static let baseApplicationSupportDirectory: URL = {
@@ -80,6 +80,25 @@ public struct PurahPluginFileStorage: Sendable {
         reservedBuiltInIds.contains(id.lowercased())
     }
 
+    private static let cachedDefaultStorages = OSAllocatedUnfairLock<[String: PurahPluginFileStorage]>(initialState: [:])
+
+    /// Shared default file-storage instance per plugin id so hot render paths
+    /// (`PurahPluginContext`, Markdown image resolution) do zero URL, lock, or
+    /// directory work after the first lookup.
+    public static func cached(pluginId: String) -> PurahPluginFileStorage {
+        if let existing = cachedDefaultStorages.withLock({ $0[pluginId] }) {
+            return existing
+        }
+        let created = PurahPluginFileStorage(pluginId: pluginId)
+        return cachedDefaultStorages.withLock { cache in
+            if let existing = cache[pluginId] {
+                return existing
+            }
+            cache[pluginId] = created
+            return created
+        }
+    }
+
     public init(pluginId: String, customBaseDirectory: URL? = nil) {
         self.pluginId = pluginId
         let base = customBaseDirectory
@@ -88,6 +107,7 @@ public struct PurahPluginFileStorage: Sendable {
         self.rootDirectory = root
         self.dataDirectory = root.appendingPathComponent("data", isDirectory: true)
         self.cacheDirectory = root.appendingPathComponent("cache", isDirectory: true)
+        self._assetsDirectory = root.appendingPathComponent("assets", isDirectory: true)
 
         Self.ensureDirectory(dataDirectory)
         Self.ensureDirectory(cacheDirectory)

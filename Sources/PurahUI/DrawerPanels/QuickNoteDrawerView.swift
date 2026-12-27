@@ -120,6 +120,7 @@ public struct CachedInlineMarkdownView: View, Equatable {
     public let isDark: Bool
     public let themePackId: String
     public let rendersChecklists: Bool
+    public let allowsTextSelection: Bool
     public let assetsDirectory: URL?
     public let onToggleChecklist: ((Int) -> Void)?
     public let onRequestEdit: (() -> Void)?
@@ -131,6 +132,7 @@ public struct CachedInlineMarkdownView: View, Equatable {
         isDark: Bool,
         themePackId: String = "",
         rendersChecklists: Bool? = nil,
+        allowsTextSelection: Bool = true,
         assetsDirectory: URL? = nil,
         onToggleChecklist: ((Int) -> Void)? = nil,
         onRequestEdit: (() -> Void)? = nil
@@ -141,6 +143,7 @@ public struct CachedInlineMarkdownView: View, Equatable {
         self.isDark = isDark
         self.themePackId = themePackId
         self.rendersChecklists = rendersChecklists ?? (onToggleChecklist != nil)
+        self.allowsTextSelection = allowsTextSelection
         self.assetsDirectory = assetsDirectory
         self.onToggleChecklist = onToggleChecklist
         self.onRequestEdit = onRequestEdit
@@ -153,6 +156,7 @@ public struct CachedInlineMarkdownView: View, Equatable {
             && lhs.isDark == rhs.isDark
             && lhs.themePackId == rhs.themePackId
             && lhs.rendersChecklists == rhs.rendersChecklists
+            && lhs.allowsTextSelection == rhs.allowsTextSelection
             && lhs.assetsDirectory == rhs.assetsDirectory
     }
 
@@ -163,6 +167,7 @@ public struct CachedInlineMarkdownView: View, Equatable {
             accentColor: accentColor,
             showsScrollToBottomButton: false,
             autoFollowTail: false,
+            allowsTextSelection: allowsTextSelection,
             assetsDirectory: assetsDirectory,
             onToggleChecklist: rendersChecklists ? onToggleChecklist : nil,
             onRequestEdit: onRequestEdit
@@ -179,6 +184,7 @@ public struct InteractiveMarkdownPreviewView: View {
     public let accentColor: Color
     public let showsScrollToBottomButton: Bool
     public let autoFollowTail: Bool
+    public let allowsTextSelection: Bool
     public let assetsDirectory: URL?
     public let onToggleChecklist: ((Int) -> Void)?
     public let onRequestEdit: (() -> Void)?
@@ -191,7 +197,7 @@ public struct InteractiveMarkdownPreviewView: View {
         PurahSurfaceTokens(colorScheme: colorScheme)
     }
 
-    private var editorTypography: NotesEditorTypography {
+    private func resolveEditorTypography(tokens: PurahSurfaceTokens) -> NotesEditorTypography {
         NotesEditorTypography.resolve(
             tokens: tokens,
             overrideFontFamily: nil,
@@ -205,6 +211,7 @@ public struct InteractiveMarkdownPreviewView: View {
         accentColor: Color,
         showsScrollToBottomButton: Bool,
         autoFollowTail: Bool,
+        allowsTextSelection: Bool,
         assetsDirectory: URL?,
         onToggleChecklist: ((Int) -> Void)?,
         onRequestEdit: (() -> Void)?,
@@ -215,6 +222,7 @@ public struct InteractiveMarkdownPreviewView: View {
         self.accentColor = accentColor
         self.showsScrollToBottomButton = showsScrollToBottomButton
         self.autoFollowTail = autoFollowTail
+        self.allowsTextSelection = allowsTextSelection
         self.assetsDirectory = assetsDirectory
         self.onToggleChecklist = onToggleChecklist
         self.onRequestEdit = onRequestEdit
@@ -228,6 +236,7 @@ public struct InteractiveMarkdownPreviewView: View {
         accentColor: Color,
         showsScrollToBottomButton: Bool = true,
         autoFollowTail: Bool = true,
+        allowsTextSelection: Bool = true,
         assetsDirectory: URL? = nil,
         onToggleChecklist: ((Int) -> Void)? = nil,
         onRequestEdit: (() -> Void)? = nil
@@ -238,6 +247,7 @@ public struct InteractiveMarkdownPreviewView: View {
             accentColor: accentColor,
             showsScrollToBottomButton: showsScrollToBottomButton,
             autoFollowTail: autoFollowTail,
+            allowsTextSelection: allowsTextSelection,
             assetsDirectory: assetsDirectory,
             onToggleChecklist: onToggleChecklist,
             onRequestEdit: onRequestEdit,
@@ -278,6 +288,7 @@ public struct InteractiveMarkdownPreviewView: View {
             accentColor: accentColor,
             showsScrollToBottomButton: showsScrollToBottomButton,
             autoFollowTail: autoFollowTail,
+            allowsTextSelection: true,
             assetsDirectory: assetsDirectory,
             onToggleChecklist: onToggleChecklist,
             onRequestEdit: onRequestEdit,
@@ -323,24 +334,33 @@ public struct InteractiveMarkdownPreviewView: View {
                 // Long-form document preview: the reader needs to know
                 // there is more below, so it keeps overlay indicators.
                 PurahScrollableBody(indicators: .automatic) {
+                    let blocks = Self.parseBlocks(from: markdown)
+                    let resolvedTokens = tokens
                     VStack(alignment: .leading, spacing: 6) {
-                        let blocks = Self.parseBlocks(from: markdown)
                         if blocks.isEmpty || blocks.allSatisfy({ isBlockEmpty($0) }) {
                             HStack(spacing: 6) {
                                 Image(systemName: "pencil.line")
                                     .font(.system(size: 11))
                                     .foregroundColor(accentColor.opacity(0.75))
                                 Text("notes.empty".localized)
-                                    .font(tokens.displayFont(size: 11, weight: .regular))
-                                    .tracking(tokens.titleTracking)
-                                    .foregroundColor(tokens.hudSecondaryInk.opacity(0.5))
+                                    .font(resolvedTokens.displayFont(size: 11, weight: .regular))
+                                    .tracking(resolvedTokens.titleTracking)
+                                    .foregroundColor(resolvedTokens.hudSecondaryInk.opacity(0.5))
                             }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         } else {
+                            let resolvedTypography = resolveEditorTypography(tokens: resolvedTokens)
+                            let capsuleRadius = max(2, CGFloat(resolvedTokens.geometry.controlRadius) - 2)
                             ForEach(blocks) { block in
-                                renderBlock(block)
-                                    .textSelection(.enabled)
+                                renderBlock(block, tokens: resolvedTokens, typography: resolvedTypography)
+                                    .modifier(
+                                        PurahInlineCodeTextRendererModifier(
+                                            isEnabled: Self.blockContainsInlineCode(block),
+                                            isDark: colorScheme == .dark,
+                                            capsuleRadius: capsuleRadius
+                                        )
+                                    )
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
@@ -349,13 +369,7 @@ public struct InteractiveMarkdownPreviewView: View {
                             .frame(height: 1)
                             .id("markdownBottomAnchor")
                     }
-                    .modifier(
-                        PurahInlineCodeTextRendererModifier(
-                            isDark: colorScheme == .dark,
-                            capsuleRadius: max(2, CGFloat(tokens.geometry.controlRadius) - 2)
-                        )
-                    )
-                    .textSelection(.enabled)
+                    .modifier(PurahConditionalTextSelectionModifier(isEnabled: allowsTextSelection))
                     .padding(6)
                     .frame(maxWidth: .infinity, minHeight: 80, alignment: .topLeading)
                     .background {
@@ -416,25 +430,40 @@ public struct InteractiveMarkdownPreviewView: View {
         }
     }
 
+    private static func blockContainsInlineCode(_ block: PreviewBlock) -> Bool {
+        switch block {
+        case .line(_, _, let text, _):
+            return text.contains("`")
+        case .table(_, let headers, let rows, _):
+            return headers.contains(where: { $0.contains("`") })
+                || rows.contains(where: { row in row.contains(where: { $0.contains("`") }) })
+        case .codeBlock, .horizontalRule, .image:
+            return false
+        }
+    }
+
     @ViewBuilder
     private var inlineDocumentContent: some View {
         let blocks = Self.parseBlocks(from: markdown)
+        let resolvedTokens = tokens
+        let resolvedTypography = resolveEditorTypography(tokens: resolvedTokens)
+        let capsuleRadius = max(2, CGFloat(resolvedTokens.geometry.controlRadius) - 2)
         VStack(alignment: .leading, spacing: 6) {
             if !blocks.isEmpty && !blocks.allSatisfy({ isBlockEmpty($0) }) {
                 ForEach(blocks) { block in
-                    renderBlock(block)
-                        .textSelection(.enabled)
+                    renderBlock(block, tokens: resolvedTokens, typography: resolvedTypography)
+                        .modifier(
+                            PurahInlineCodeTextRendererModifier(
+                                isEnabled: Self.blockContainsInlineCode(block),
+                                isDark: colorScheme == .dark,
+                                capsuleRadius: capsuleRadius
+                            )
+                        )
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
-        .modifier(
-            PurahInlineCodeTextRendererModifier(
-                isDark: colorScheme == .dark,
-                capsuleRadius: max(2, CGFloat(tokens.geometry.controlRadius) - 2)
-            )
-        )
-        .textSelection(.enabled)
+        .modifier(PurahConditionalTextSelectionModifier(isEnabled: allowsTextSelection))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -445,6 +474,7 @@ public struct InteractiveMarkdownPreviewView: View {
             accentColor: accentColor,
             showsScrollToBottomButton: false,
             autoFollowTail: false,
+            allowsTextSelection: allowsTextSelection,
             assetsDirectory: assetsDirectory,
             onToggleChecklist: onToggleChecklist,
             onRequestEdit: onRequestEdit,
@@ -453,7 +483,11 @@ public struct InteractiveMarkdownPreviewView: View {
     }
 
     @ViewBuilder
-    private func renderBlock(_ block: PreviewBlock) -> some View {
+    private func renderBlock(
+        _ block: PreviewBlock,
+        tokens: PurahSurfaceTokens,
+        typography: NotesEditorTypography
+    ) -> some View {
         switch block {
         case .table(_, let headers, let rows, let alignments):
             MarkdownTableView(
@@ -462,7 +496,14 @@ public struct InteractiveMarkdownPreviewView: View {
                 alignments: alignments,
                 accentColor: accentColor,
                 renderCell: { text, size, isBold, color in
-                    renderInlineMarkdown(text, fontSize: size, isBold: isBold, baseColor: color)
+                    renderInlineMarkdown(
+                        text,
+                        fontSize: size,
+                        isBold: isBold,
+                        baseColor: color,
+                        tokens: tokens,
+                        typography: typography
+                    )
                 }
             )
         case .codeBlock(_, let language, let code):
@@ -480,11 +521,17 @@ public struct InteractiveMarkdownPreviewView: View {
             MarkdownLocalImageView(
                 altText: altText,
                 rawPath: path,
-                assetsDirectory: assetsDirectory ?? PurahPluginFileStorage(pluginId: "notes").assetsDirectory,
+                assetsDirectory: assetsDirectory ?? PurahPluginFileStorage.cached(pluginId: "notes").assetsDirectory,
                 accentColor: accentColor
             )
         case .line(_, let index, let text, let previousSibling):
-            renderLine(text, index: index, previousSibling: previousSibling)
+            renderLine(
+                text,
+                index: index,
+                previousSibling: previousSibling,
+                tokens: tokens,
+                typography: typography
+            )
         }
     }
 
@@ -521,36 +568,44 @@ public struct InteractiveMarkdownPreviewView: View {
     }
 
     @ViewBuilder
-    private func renderLine(_ line: String, index: Int, previousSibling: String? = nil) -> some View {
+    private func renderLine(
+        _ line: String,
+        index: Int,
+        previousSibling: String? = nil,
+        tokens: PurahSurfaceTokens,
+        typography: NotesEditorTypography
+    ) -> some View {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
 
         if let heading = Self.parseHeading(trimmed) {
             switch heading.level {
             case 1:
-                renderInlineMarkdown(heading.content, fontSize: fontSize + 4, isBold: true, usesDisplayFamily: true)
+                renderInlineMarkdown(heading.content, fontSize: fontSize + 4, isBold: true, usesDisplayFamily: true, tokens: tokens, typography: typography)
                     .foregroundColor(tokens.hudPrimaryInk)
                     .padding(.top, 3)
             case 2:
-                renderInlineMarkdown(heading.content, fontSize: fontSize + 2.5, isBold: true, usesDisplayFamily: true)
+                renderInlineMarkdown(heading.content, fontSize: fontSize + 2.5, isBold: true, usesDisplayFamily: true, tokens: tokens, typography: typography)
                     .foregroundColor(tokens.hudPrimaryInk)
                     .padding(.top, 2)
             case 3:
-                renderInlineMarkdown(heading.content, fontSize: fontSize + 1, isBold: true, usesDisplayFamily: true)
+                renderInlineMarkdown(heading.content, fontSize: fontSize + 1, isBold: true, usesDisplayFamily: true, tokens: tokens, typography: typography)
                     .foregroundColor(tokens.hudPrimaryInk)
                     .padding(.top, 1)
             case 4:
-                renderInlineMarkdown(heading.content, fontSize: fontSize + 0.5, isBold: true, usesDisplayFamily: true)
+                renderInlineMarkdown(heading.content, fontSize: fontSize + 0.5, isBold: true, usesDisplayFamily: true, tokens: tokens, typography: typography)
                     .foregroundColor(tokens.hudPrimaryInk)
                     .padding(.top, 1)
             case 5:
-                renderInlineMarkdown(heading.content, fontSize: fontSize, fontWeight: .semibold, baseColor: tokens.hudSecondaryInk, usesDisplayFamily: true)
+                renderInlineMarkdown(heading.content, fontSize: fontSize, fontWeight: .semibold, baseColor: tokens.hudSecondaryInk, usesDisplayFamily: true, tokens: tokens, typography: typography)
             default:
                 renderInlineMarkdown(
                     heading.content,
                     fontSize: fontSize,
                     fontWeight: .semibold,
                     baseColor: accentColor.adaptiveInk(for: tokens.colorScheme).opacity(0.85),
-                    usesDisplayFamily: true
+                    usesDisplayFamily: true,
+                    tokens: tokens,
+                    typography: typography
                 )
             }
         } else if trimmed.hasPrefix(">") {
@@ -559,7 +614,7 @@ public struct InteractiveMarkdownPreviewView: View {
                 Rectangle()
                     .fill(accentColor.opacity(0.7))
                     .frame(width: 2.5)
-                renderInlineMarkdown(content, fontSize: max(9, fontSize - 1), isBold: false, baseColor: tokens.hudSecondaryInk)
+                renderInlineMarkdown(content, fontSize: max(9, fontSize - 1), isBold: false, baseColor: tokens.hudSecondaryInk, tokens: tokens, typography: typography)
             }
             .padding(.vertical, 1)
         } else if let parsedList = QuickNotesMarkdownHelper.parseListLine(line, previousLine: previousSibling),
@@ -604,14 +659,12 @@ public struct InteractiveMarkdownPreviewView: View {
                     }
 
                     if isChecked {
-                        renderInlineMarkdown(parsedList.content, fontSize: fontSize)
+                        renderInlineMarkdown(parsedList.content, fontSize: fontSize, tokens: tokens, typography: typography)
                             .strikethrough(true, color: tokens.hudSecondaryInk.opacity(0.6))
                             .foregroundColor(tokens.hudSecondaryInk.opacity(0.7))
-                            .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        renderInlineMarkdown(parsedList.content, fontSize: fontSize)
-                            .textSelection(.enabled)
+                        renderInlineMarkdown(parsedList.content, fontSize: fontSize, tokens: tokens, typography: typography)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -637,7 +690,7 @@ public struct InteractiveMarkdownPreviewView: View {
                     }
                     .padding(.top, max(4.5, fontSize * 0.42))
 
-                    renderInlineMarkdown(parsedList.content, fontSize: fontSize)
+                    renderInlineMarkdown(parsedList.content, fontSize: fontSize, tokens: tokens, typography: typography)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.leading, leadingIndentPadding)
@@ -645,11 +698,11 @@ public struct InteractiveMarkdownPreviewView: View {
             case .ordered:
                 HStack(alignment: .top, spacing: 5) {
                     Text(parsedList.rawMarker)
-                        .font(Self.monoFont(editorTypography, size: fontSize * 0.92, weight: .semibold))
+                        .font(Self.monoFont(typography, size: fontSize * 0.92, weight: .semibold))
                         .foregroundColor(accentColor)
                         .padding(.top, 0.5)
 
-                    renderInlineMarkdown(parsedList.content, fontSize: fontSize)
+                    renderInlineMarkdown(parsedList.content, fontSize: fontSize, tokens: tokens, typography: typography)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.leading, leadingIndentPadding)
@@ -657,7 +710,7 @@ public struct InteractiveMarkdownPreviewView: View {
         } else if trimmed.isEmpty {
             Spacer().frame(height: 3)
         } else {
-            renderInlineMarkdown(line, fontSize: fontSize)
+            renderInlineMarkdown(line, fontSize: fontSize, tokens: tokens, typography: typography)
                 .lineSpacing(2)
         }
     }
@@ -668,7 +721,9 @@ public struct InteractiveMarkdownPreviewView: View {
         isBold: Bool = false,
         fontWeight: Font.Weight? = nil,
         baseColor: Color? = nil,
-        usesDisplayFamily: Bool = false
+        usesDisplayFamily: Bool = false,
+        tokens: PurahSurfaceTokens,
+        typography: NotesEditorTypography
     ) -> Text {
         guard !text.isEmpty else { return Text("") }
         return Self.composeInlineMarkdown(
@@ -676,7 +731,7 @@ public struct InteractiveMarkdownPreviewView: View {
             fontWeight: fontWeight,
             baseColor: baseColor, primaryInk: tokens.hudPrimaryInk,
             accentColor: accentColor,
-            typography: editorTypography,
+            typography: typography,
             usesDisplayFamily: usesDisplayFamily
         )
     }
@@ -1472,13 +1527,26 @@ struct PurahInlineCodeTextRenderer: TextRenderer {
     }
 }
 
+struct PurahConditionalTextSelectionModifier: ViewModifier {
+    let isEnabled: Bool
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.textSelection(.enabled)
+        } else {
+            content
+        }
+    }
+}
+
 private struct PurahInlineCodeTextRendererModifier: ViewModifier {
+    let isEnabled: Bool
     let isDark: Bool
     let capsuleRadius: CGFloat
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        if #available(macOS 15.0, *) {
+        if #available(macOS 15.0, *), isEnabled {
             let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
             content.textRenderer(
                 PurahInlineCodeTextRenderer(

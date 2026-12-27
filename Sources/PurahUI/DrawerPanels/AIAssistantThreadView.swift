@@ -43,13 +43,18 @@ public struct AIAssistantThreadView: View {
     @State private var isDropTargeted: Bool = false
     @State private var dropSessionConcluded: Bool = false
     @State private var hoveredUserMessageId: UUID? = nil
+    @State private var hoveredAssistantMessageId: UUID? = nil
 
     static let eagerTimelineWindowLimit = 16
     static let eagerTimelineCharBudget = 12_000
     static let eagerTimelineMinimumMessages = 2
+    static let initialFrameMessageLimit = 2
+    static let initialFrameCharBudget = 3_200
+    static let initialFrameMegaMessagePreviewLength = 1_800
     static let megaMessageCollapseThreshold = 4_000
     static let megaMessagePreviewLength = 2_800
 
+    @State private var isTimelineHydrated: Bool = false
     @State private var expandedReasoningMessageIds: Set<UUID> = []
     @State private var expandedToolTraceMessageIds: Set<UUID> = []
     @State private var hoveredToolTraceMessageId: UUID? = nil
@@ -114,11 +119,22 @@ public struct AIAssistantThreadView: View {
     static func windowedTimelineMessages(
         from messages: [AIChatMessage],
         showAll: Bool,
-        hasScrollTarget: Bool
+        hasScrollTarget: Bool,
+        hydrated: Bool = true
     ) -> (displayed: [AIChatMessage], hiddenCount: Int) {
         guard !showAll,
-              !hasScrollTarget,
-              messages.count > eagerTimelineMinimumMessages else {
+              !hasScrollTarget else {
+            return (messages, 0)
+        }
+
+        if !hydrated {
+            let cap = min(messages.count, initialFrameMessageLimit)
+            let hiddenCount = max(0, messages.count - cap)
+            guard hiddenCount > 0 else { return (messages, 0) }
+            return (Array(messages.suffix(cap)), hiddenCount)
+        }
+
+        guard messages.count > eagerTimelineMinimumMessages else {
             return (messages, 0)
         }
 
@@ -182,11 +198,21 @@ public struct AIAssistantThreadView: View {
         return preview
     }
 
+    private var needsTimelineHydration: Bool {
+        guard state.scrollToMessageId == nil, !isShowingAllTimelineMessages else { return false }
+        return !timelineMessages.isEmpty
+    }
+
+    private var effectiveHydrated: Bool {
+        isTimelineHydrated || !needsTimelineHydration
+    }
+
     private var timelineWindow: (displayed: [AIChatMessage], hiddenCount: Int) {
         Self.windowedTimelineMessages(
             from: timelineMessages,
             showAll: isShowingAllTimelineMessages,
-            hasScrollTarget: state.scrollToMessageId != nil
+            hasScrollTarget: state.scrollToMessageId != nil,
+            hydrated: effectiveHydrated
         )
     }
 
@@ -354,6 +380,7 @@ public struct AIAssistantThreadView: View {
         .onChange(of: state.activeSessionId) { _, _ in
             isShowingAllTimelineMessages = false
             expandedMegaMessageIds.removeAll()
+            isTimelineHydrated = true
         }
         .onExitCommand {
             if state.isStreaming {
@@ -375,7 +402,7 @@ public struct AIAssistantThreadView: View {
                 ZStack(alignment: .bottomTrailing) {
                     PurahScrollableBody(indicators: .automatic) {
                         VStack(alignment: .leading, spacing: 10) {
-                            if hiddenEarlierMessageCount > 0 {
+                            if effectiveHydrated && hiddenEarlierMessageCount > 0 {
                                 HStack {
                                     Spacer(minLength: 0)
                                     Button {
@@ -557,6 +584,24 @@ public struct AIAssistantThreadView: View {
                     if scrollController.showsJumpToBottom {
                         FloatingScrollToBottomButton(accentColor: roleColor) {
                             scrollController.jumpToBottom {
+                                proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
+                            }
+                        }
+                    }
+                }
+                .task {
+                    guard !isTimelineHydrated, needsTimelineHydration else { return }
+                    try? await Task.sleep(for: .milliseconds(320))
+                    guard !Task.isCancelled else { return }
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        isTimelineHydrated = true
+                    }
+                    if scrollController.shouldAutoScrollOnContentUpdate {
+                        DispatchQueue.main.async {
+                            guard scrollController.shouldAutoScrollOnContentUpdate else { return }
+                            scrollController.performProgrammaticScrollToBottom(animated: false) {
                                 proxy.scrollTo("assistantTimelineBottomAnchor", anchor: .bottom)
                             }
                         }
@@ -907,14 +952,17 @@ public struct AIAssistantThreadView: View {
                 if !message.content.isEmpty {
                     let isMegaUserMessage = message.content.count > Self.megaMessageCollapseThreshold
                     let isMegaExpanded = expandedMegaMessageIds.contains(message.id)
+                    let userPreviewLimit = effectiveHydrated
+                        ? Self.megaMessagePreviewLength
+                        : min(Self.megaMessagePreviewLength, Self.initialFrameMegaMessagePreviewLength)
                     let displayedUserContent = (isMegaUserMessage && !isMegaExpanded)
-                        ? Self.megaMessagePreview(for: message.content)
+                        ? Self.megaMessagePreview(for: message.content, maxLength: userPreviewLimit)
                         : message.content
 
                     Text(displayedUserContent)
                         .font(tokens.bodyFont(size: 11, weight: .regular))
                         .foregroundColor(ink.opacity(0.95))
-                        .textSelection(.enabled)
+                        .modifier(PurahConditionalTextSelectionModifier(isEnabled: effectiveHydrated))
                         .multilineTextAlignment(.leading)
 
                     if isMegaUserMessage {
@@ -1041,8 +1089,11 @@ public struct AIAssistantThreadView: View {
                 } else if !cleanContent.isEmpty {
                     let isMegaMessage = !isStreamingThisTurn && cleanContent.count > Self.megaMessageCollapseThreshold
                     let isMegaExpanded = expandedMegaMessageIds.contains(message.id)
+                    let assistantPreviewLimit = (effectiveHydrated || isStreamingThisTurn)
+                        ? Self.megaMessagePreviewLength
+                        : min(Self.megaMessagePreviewLength, Self.initialFrameMegaMessagePreviewLength)
                     let displayedContent = (isMegaMessage && !isMegaExpanded)
-                        ? Self.megaMessagePreview(for: cleanContent)
+                        ? Self.megaMessagePreview(for: cleanContent, maxLength: assistantPreviewLimit)
                         : cleanContent
 
                     VStack(alignment: .leading, spacing: 3) {
@@ -1055,7 +1106,7 @@ public struct AIAssistantThreadView: View {
                                 Text(displayedContent)
                                     .font(tokens.bodyFont(size: 10.5, weight: .medium))
                                     .foregroundColor(tokens.dangerAccent)
-                                    .textSelection(.enabled)
+                                    .modifier(PurahConditionalTextSelectionModifier(isEnabled: effectiveHydrated))
                             }
                             .padding(7)
                             .background(
@@ -1074,6 +1125,7 @@ public struct AIAssistantThreadView: View {
                                 isDark: isDark,
                                 themePackId: ThemeManager.shared.activeThemePackId,
                                 rendersChecklists: true,
+                                allowsTextSelection: effectiveHydrated,
                                 onToggleChecklist: { lineIndex in
                                     state.toggleChecklistLine(
                                         at: lineIndex,
@@ -1174,19 +1226,44 @@ public struct AIAssistantThreadView: View {
                     }
                 }
 
+                let isHovered = hoveredAssistantMessageId == message.id
                 if !isStreamingThisTurn && !cleanContent.isEmpty {
-                    assistantTurnFooter(message: message, cleanContent: cleanContent)
+                    if effectiveHydrated || isHovered {
+                        assistantTurnFooter(
+                            message: message,
+                            cleanContent: cleanContent,
+                            isLatestTurn: isLatestTurn,
+                            isHovered: isHovered
+                        )
+                    } else {
+                        Color.clear
+                            .frame(height: 18)
+                            .accessibilityHidden(true)
+                    }
                     if let receipt = message.memoryReceipt {
                         memoryReceiptChip(receipt: receipt, messageId: message.id)
                     }
                 }
 
                 if isLatestTurn && !state.isStreaming && !message.choices.isEmpty {
-                    AIChoiceButtonsView(choices: message.choices, accentColor: roleColor) { choice in
-                        scrollController.jumpToBottom()
-                        state.sendPrompt(choice, role: role, includeHistory: true)
+                    if effectiveHydrated || isHovered {
+                        AIChoiceButtonsView(choices: message.choices, accentColor: roleColor) { choice in
+                            scrollController.jumpToBottom()
+                            state.sendPrompt(choice, role: role, includeHistory: true)
+                        }
+                    } else {
+                        Color.clear
+                            .frame(height: 20)
+                            .accessibilityHidden(true)
                     }
                 }
+            }
+        }
+        .onHover { hovering in
+            if hovering {
+                hoveredAssistantMessageId = message.id
+            } else if hoveredAssistantMessageId == message.id {
+                hoveredAssistantMessageId = nil
             }
         }
     }
@@ -1442,139 +1519,153 @@ public struct AIAssistantThreadView: View {
         return remainingSeconds == 0 ? "\(minutes)m" : "\(minutes)m \(remainingSeconds)s"
     }
 
-    private func assistantTurnFooter(message: AIChatMessage, cleanContent: String) -> some View {
+    private func assistantTurnFooter(
+        message: AIChatMessage,
+        cleanContent: String,
+        isLatestTurn: Bool,
+        isHovered: Bool
+    ) -> some View {
+        let showActionButtons = isLatestTurn || isHovered || message.isError
         let controlRadius = CGFloat(tokens.geometry.controlRadius)
-        let targetAppName = AmbientPerceptionService.shared.lastExternalAppName?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetAppName = showActionButtons
+            ? AmbientPerceptionService.shared.lastExternalAppName?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            : nil
         let insertHelpText: String = {
             if let targetAppName, !targetAppName.isEmpty {
                 return String(format: "ai.action.insertIntoAppHelp".localized, targetAppName)
             }
             return "ai.action.insertIntoActiveAppHelp".localized
         }()
-        let hasPinnedLivingNote = state.currentPinnedLivingNote() != nil
+        let hasPinnedLivingNote = showActionButtons ? (state.currentPinnedLivingNote() != nil) : false
         let livingNoteHelpKey = hasPinnedLivingNote ? "ai.livingNote.updateActionHelp" : "ai.livingNote.pinActionHelp"
 
         return HStack(spacing: 4) {
-            Button {
-                copyMessageText(cleanContent)
-            } label: {
-                Image(systemName: "doc.on.doc")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundColor(tokens.hudSecondaryInk)
-                    .frame(width: 20, height: 18)
-                    .background(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .fill(tokens.controlFill)
-                    )
-            }
-            .buttonStyle(.plain)
-            .help("ai.action.copy".localized)
-            .accessibilityLabel("ai.action.copy".localized)
+            if showActionButtons {
+                Button {
+                    copyMessageText(cleanContent)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 20, height: 18)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.controlFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("ai.action.copy".localized)
+                .accessibilityLabel("ai.action.copy".localized)
 
-            Button {
-                insertIntoActiveApp(cleanContent)
-            } label: {
-                Image(systemName: "arrow.uturn.backward.square")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundColor(tokens.hudSecondaryInk)
-                    .frame(width: 20, height: 18)
-                    .background(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .fill(tokens.controlFill)
-                    )
-            }
-            .buttonStyle(.plain)
-            .help(insertHelpText)
-            .accessibilityLabel(insertHelpText)
+                Button {
+                    insertIntoActiveApp(cleanContent)
+                } label: {
+                    Image(systemName: "arrow.uturn.backward.square")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 20, height: 18)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.controlFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(insertHelpText)
+                .accessibilityLabel(insertHelpText)
 
-            Button {
-                state.toggleStarMessage(id: message.id)
-                SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
-            } label: {
-                Image(systemName: message.isStarred ? "star.fill" : "star")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundColor(message.isStarred ? tokens.warningAccent : tokens.hudSecondaryInk)
-                    .frame(width: 20, height: 18)
-                    .background(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .fill(message.isStarred ? tokens.warningAccent.opacity(0.14) : tokens.controlFill)
-                    )
-            }
-            .buttonStyle(.plain)
-            .help("ai.turn.starHelp".localized)
-            .accessibilityLabel("ai.turn.starHelp".localized)
+                Button {
+                    state.toggleStarMessage(id: message.id)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.alignment)
+                } label: {
+                    Image(systemName: message.isStarred ? "star.fill" : "star")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(message.isStarred ? tokens.warningAccent : tokens.hudSecondaryInk)
+                        .frame(width: 20, height: 18)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(message.isStarred ? tokens.warningAccent.opacity(0.14) : tokens.controlFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("ai.turn.starHelp".localized)
+                .accessibilityLabel("ai.turn.starHelp".localized)
 
-            Button {
-                saveToQuickNotes(cleanContent)
-            } label: {
-                Image(systemName: "note.text.badge.plus")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundColor(tokens.hudSecondaryInk)
-                    .frame(width: 20, height: 18)
-                    .background(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .fill(tokens.controlFill)
-                    )
-            }
-            .buttonStyle(.plain)
-            .help("ai.action.saveToNotes".localized)
-            .accessibilityLabel("ai.action.saveToNotes".localized)
-            .purahContextMenu(store: store) {
-                [
-                    .item(PurahDropdownItem(
-                        id: "ai-turn-save-note-\(message.id.uuidString)",
-                        title: "ai.action.saveToNotes".localized,
-                        systemImage: "note.text.badge.plus",
-                        showsCheckmark: false
-                    ) {
-                        saveToQuickNotes(cleanContent)
-                    }),
-                    .item(PurahDropdownItem(
-                        id: "ai-turn-pin-living-\(message.id.uuidString)",
-                        title: "ai.livingNote.pinAction".localized,
-                        systemImage: "pin",
-                        showsCheckmark: false
-                    ) {
-                        _ = state.pinTurnAsLivingNote(content: cleanContent, store: store)
-                        SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-                    })
-                ]
-            }
+                Button {
+                    saveToQuickNotes(cleanContent)
+                } label: {
+                    Image(systemName: "note.text.badge.plus")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(tokens.hudSecondaryInk)
+                        .frame(width: 20, height: 18)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(tokens.controlFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("ai.action.saveToNotes".localized)
+                .accessibilityLabel("ai.action.saveToNotes".localized)
+                .purahContextMenu(store: store) {
+                    [
+                        .item(PurahDropdownItem(
+                            id: "ai-turn-save-note-\(message.id.uuidString)",
+                            title: "ai.action.saveToNotes".localized,
+                            systemImage: "note.text.badge.plus",
+                            showsCheckmark: false
+                        ) {
+                            saveToQuickNotes(cleanContent)
+                        }),
+                        .item(PurahDropdownItem(
+                            id: "ai-turn-pin-living-\(message.id.uuidString)",
+                            title: "ai.livingNote.pinAction".localized,
+                            systemImage: "pin",
+                            showsCheckmark: false
+                        ) {
+                            _ = state.pinTurnAsLivingNote(content: cleanContent, store: store)
+                            SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                        })
+                    ]
+                }
 
-            Button {
-                _ = state.pinTurnAsLivingNote(content: cleanContent, store: store)
-                SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
-            } label: {
-                Image(systemName: hasPinnedLivingNote ? "pin.fill" : "pin")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundColor(hasPinnedLivingNote ? roleColor : tokens.hudSecondaryInk)
-                    .frame(width: 20, height: 18)
-                    .background(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .fill(hasPinnedLivingNote ? roleColor.opacity(0.14) : tokens.controlFill)
-                    )
-            }
-            .buttonStyle(.plain)
-            .help(livingNoteHelpKey.localized)
-            .accessibilityLabel(livingNoteHelpKey.localized)
+                Button {
+                    _ = state.pinTurnAsLivingNote(content: cleanContent, store: store)
+                    SensoryFeedbackService.shared.performControlHapticIfEnabled(.levelChange)
+                } label: {
+                    Image(systemName: hasPinnedLivingNote ? "pin.fill" : "pin")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(hasPinnedLivingNote ? roleColor : tokens.hudSecondaryInk)
+                        .frame(width: 20, height: 18)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(hasPinnedLivingNote ? roleColor.opacity(0.14) : tokens.controlFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(livingNoteHelpKey.localized)
+                .accessibilityLabel(livingNoteHelpKey.localized)
 
-            Button {
-                state.retryAssistantMessage(message)
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundColor(message.isError ? tokens.dangerAccent : tokens.hudSecondaryInk)
-                    .frame(width: 20, height: 18)
-                    .background(
-                        RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
-                            .fill(message.isError ? tokens.dangerAccent.opacity(0.14) : tokens.controlFill)
-                    )
+                Button {
+                    state.retryAssistantMessage(message)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(message.isError ? tokens.dangerAccent : tokens.hudSecondaryInk)
+                        .frame(width: 20, height: 18)
+                        .background(
+                            RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                                .fill(message.isError ? tokens.dangerAccent.opacity(0.14) : tokens.controlFill)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(state.isStreaming)
+                .help("ai.action.retry".localized)
+                .accessibilityLabel("ai.action.retry".localized)
+            } else if message.isStarred {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundColor(tokens.warningAccent)
             }
-            .buttonStyle(.plain)
-            .disabled(state.isStreaming)
-            .help("ai.action.retry".localized)
-            .accessibilityLabel("ai.action.retry".localized)
 
             if let model = message.resolvedModel?.trimmingCharacters(in: .whitespacesAndNewlines),
                !model.isEmpty {
@@ -1583,11 +1674,12 @@ public struct AIAssistantThreadView: View {
                     .foregroundColor(tokens.hudSecondaryInk.opacity(0.75))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .padding(.leading, 3)
+                    .padding(.leading, showActionButtons ? 3 : 0)
             }
 
             Spacer(minLength: 0)
         }
+        .frame(height: 18)
     }
 
     @ViewBuilder
@@ -2483,13 +2575,15 @@ struct AIAssistantComposerDockView: View {
             .clipShape(RoundedRectangle(cornerRadius: cardRadius, style: .continuous))
             .animation(composerTransitionAnimation, value: isComposerExpanded)
         }
-        .background(
-            GeometryReader { proxy in
-                Color.clear
-                    .onAppear { updateComposerBarHeight(proxy.size.height) }
-                    .onChange(of: proxy.size.height) { _, h in updateComposerBarHeight(h) }
+        .background {
+            if isComposerExpanded && state.isSlashMenuVisible {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { updateComposerBarHeight(proxy.size.height) }
+                        .onChange(of: proxy.size.height) { _, h in updateComposerBarHeight(h) }
+                }
             }
-        )
+        }
         .overlay(alignment: .bottomLeading) {
             if isComposerExpanded,
                state.isSlashMenuVisible,
