@@ -30,15 +30,15 @@ public struct AmbientRailStripView: View {
     public var body: some View {
         GeometryReader { geo in
             let totalHeight = geo.size.height
-            let layoutItems = store.resolvedPhysicalLayout(for: edge, totalHeight: Double(totalHeight))
-            let pages = store.paginatedPods(for: edge, totalHeight: Double(totalHeight))
-            let pageCount = pages.count
-            let currentPage = min(max(store.currentRailPage(for: edge), 0), max(pageCount - 1, 0))
             if store.isLiveRailEditingMode
                 && !store.isRehearsingBreathingInSculptor
                 && !store.isOnboardingGuideShowingAmbientRail {
                 LiveRailSculptorStripView(edge: edge, store: store, totalHeight: totalHeight)
             } else {
+                let layoutItems = store.resolvedPhysicalLayout(for: edge, totalHeight: Double(totalHeight))
+                let pages = store.paginatedPods(for: edge, totalHeight: Double(totalHeight))
+                let pageCount = pages.count
+                let currentPage = min(max(store.currentRailPage(for: edge), 0), max(pageCount - 1, 0))
                 ZStack(alignment: edge == .left ? .topLeading : .topTrailing) {
                 // Top & Bottom Hover Portals when multiple pages exist (avoiding 20pt macOS Hot Corners)
                 if pageCount > 1 {

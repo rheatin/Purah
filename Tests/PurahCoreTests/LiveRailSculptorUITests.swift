@@ -1,5 +1,7 @@
 // Tests/PurahCoreTests/LiveRailSculptorUITests.swift
 import AppKit
+import Observation
+import os
 import SwiftUI
 import Testing
 @testable import PurahCore
@@ -258,5 +260,226 @@ struct LiveRailSculptorUITests {
         }
         #expect(stackedItems.contains(where: { $0.id == "sculpt-unstack" }))
         #expect(!stackedItems.contains(where: { $0.id == "sculpt-fill-space" }))
+    }
+
+    private func captureBitmap<V: View>(
+        of hosting: NSHostingView<V>,
+        in window: NSWindow,
+        appearance: NSAppearance
+    ) throws -> NSBitmapImageRep {
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+        let rep = try #require(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+        appearance.performAsCurrentDrawingAppearance {
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        }
+        return rep
+    }
+
+    private func differingPixelCount(_ lhs: NSBitmapImageRep, _ rhs: NSBitmapImageRep) -> Int {
+        let width = min(lhs.pixelsWide, rhs.pixelsWide)
+        let height = min(lhs.pixelsHigh, rhs.pixelsHigh)
+        guard width > 0, height > 0 else { return 0 }
+        let stepX = max(1, width / 60)
+        let stepY = max(1, height / 150)
+        var diffCount = 0
+        for y in stride(from: 0, to: height, by: stepY) {
+            for x in stride(from: 0, to: width, by: stepX) {
+                guard let c1 = lhs.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+                      let c2 = rhs.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else {
+                    continue
+                }
+                let delta = abs(c1.redComponent - c2.redComponent)
+                    + abs(c1.greenComponent - c2.greenComponent)
+                    + abs(c1.blueComponent - c2.blueComponent)
+                    + abs(c1.alphaComponent - c2.alphaComponent)
+                if delta > 0.06 {
+                    diffCount += 1
+                }
+            }
+        }
+        return diffCount
+    }
+
+    @Test("Sculpt Mode live edits register @Observable dependencies on warm cache hits and visually update LiveRailSculptorStripView before exiting Sculpt Mode")
+    func testSculptModeWarmCacheObservationAndLiveNSWindowRenderUpdates() throws {
+        let store = makeIsolatedStore("sculpt_live_update_regression")
+        let railHeight = 900.0
+        store.overriddenScreenHeight = CGFloat(railHeight)
+        store.setLiveRailEditingMode(true)
+        #expect(store.isLiveRailEditingMode == true)
+
+        // Ensure we have distinct clusters on the right rail to resize and reorder
+        let initialLayout = store.resolvedPhysicalLayout(for: .right, totalHeight: railHeight)
+        let initialClusters = RailSpatialEngine.groupAdjacentClusters(from: initialLayout)
+        #expect(initialClusters.count >= 2)
+        let firstCluster = try #require(initialClusters.first)
+        let lastCluster = try #require(initialClusters.last)
+        let resizeAnchorId = try #require(firstCluster.items.first?.pod.id)
+        let reorderTargetId = try #require(lastCluster.items.first?.pod.id)
+        #expect(resizeAnchorId != reorderTargetId)
+
+        // Part A: Warm cache hit MUST still register @Observable dependencies via withObservationTracking
+        // 1. Pre-warm layoutCache before tracking
+        _ = store.resolvedPhysicalLayout(for: .right, totalHeight: railHeight)
+        _ = store.paginatedPods(for: .right, totalHeight: railHeight)
+        _ = store.isBreathingActive(for: .right, totalHeight: railHeight)
+
+        let resizeNotified = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.resolvedPhysicalLayout(for: .right, totalHeight: railHeight)
+        } onChange: {
+            resizeNotified.withLock { $0 = true }
+        }
+        let initialFirstSpan = firstCluster.items.count >= 2 ? firstCluster.items[0].drawerSpanH : firstCluster.items[0].spanH
+        store.sculptResizeCluster(
+            anchorPodId: resizeAnchorId,
+            desiredVisualSpan: initialFirstSpan + 90.0,
+            totalHeight: railHeight
+        )
+        #expect(
+            resizeNotified.withLock { $0 },
+            "Warm-cache resolvedPhysicalLayout must still notify observers when sculptResizeCluster mutates pods"
+        )
+
+        // 2. Re-warm cache and verify reorderCluster notifies warm-cache resolvedPhysicalLayout & paginatedPods
+        _ = store.resolvedPhysicalLayout(for: .right, totalHeight: railHeight)
+        _ = store.paginatedPods(for: .right, totalHeight: railHeight)
+        let reorderLayoutNotified = OSAllocatedUnfairLock(initialState: false)
+        let reorderPagesNotified = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.resolvedPhysicalLayout(for: .right, totalHeight: railHeight)
+        } onChange: {
+            reorderLayoutNotified.withLock { $0 = true }
+        }
+        withObservationTracking {
+            _ = store.paginatedPods(for: .right, totalHeight: railHeight)
+        } onChange: {
+            reorderPagesNotified.withLock { $0 = true }
+        }
+        store.reorderCluster(
+            anchorPodId: resizeAnchorId,
+            beforeOrAfterTargetPodId: reorderTargetId,
+            placeAfter: true
+        )
+        #expect(
+            reorderLayoutNotified.withLock { $0 },
+            "Warm-cache resolvedPhysicalLayout must notify observers when reorderCluster mutates pods"
+        )
+        #expect(
+            reorderPagesNotified.withLock { $0 },
+            "Warm-cache paginatedPods must notify observers when reorderCluster mutates pods"
+        )
+
+        // 3. Re-warm cache and verify updatePodRange notifies warm-cache resolvedPhysicalLayout
+        _ = store.resolvedPhysicalLayout(for: .right, totalHeight: railHeight)
+        let rangeNotified = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.resolvedPhysicalLayout(for: .right, totalHeight: railHeight)
+        } onChange: {
+            rangeNotified.withLock { $0 = true }
+        }
+        let targetPod = try #require(store.pods.first(where: { $0.id == resizeAnchorId }))
+        store.updatePodRange(
+            id: resizeAnchorId,
+            newRange: NormalizedRange(
+                start: max(0.02, targetPod.range.start - 0.04),
+                length: targetPod.range.length
+            )
+        )
+        #expect(
+            rangeNotified.withLock { $0 },
+            "Warm-cache resolvedPhysicalLayout must notify observers when updatePodRange mutates pods"
+        )
+
+        // Part B: Real NSWindow + NSHostingView live visual update while remaining in Sculpt Mode
+        let renderStore = makeIsolatedStore("sculpt_live_window_render")
+        renderStore.overriddenScreenHeight = CGFloat(railHeight)
+        renderStore.setLiveRailEditingMode(true)
+        #expect(renderStore.isLiveRailEditingMode == true)
+
+        // Deliberately pre-warm layoutCache before mounting AmbientRailStripView
+        // (matching the exact failure mode where a host/parent call warmed layoutCache first)
+        let preWarmLayout = renderStore.resolvedPhysicalLayout(for: .right, totalHeight: railHeight)
+        _ = renderStore.paginatedPods(for: .right, totalHeight: railHeight)
+        let preWarmClusters = RailSpatialEngine.groupAdjacentClusters(from: preWarmLayout)
+        #expect(preWarmClusters.count >= 2)
+        let liveFirstAnchor = try #require(preWarmClusters.first?.items.first?.pod.id)
+        let liveLastAnchor = try #require(preWarmClusters.last?.items.first?.pod.id)
+        let liveFirstSpanBefore = preWarmClusters[0].items.count >= 2
+            ? preWarmClusters[0].items[0].drawerSpanH
+            : preWarmClusters[0].items[0].spanH
+
+        let size = NSSize(width: 240, height: railHeight)
+        let appearance = try #require(NSAppearance(named: .darkAqua))
+        let rootView = AmbientRailStripView(edge: .right, store: renderStore)
+            .environment(\.colorScheme, .dark)
+            .environment(\.purahContextMenuEnabled, false)
+            .frame(width: size.width, height: size.height)
+
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.appearance = appearance
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.appearance = appearance
+        window.contentView = hosting
+        defer { window.close() }
+
+        // Frame 1: Initial Sculpt Mode render
+        let frame1 = try captureBitmap(of: hosting, in: window, appearance: appearance)
+
+        // Edit 1: Resize cluster while remaining in Sculpt Mode
+        renderStore.sculptResizeCluster(
+            anchorPodId: liveFirstAnchor,
+            desiredVisualSpan: liveFirstSpanBefore + 110.0,
+            totalHeight: railHeight
+        )
+        #expect(renderStore.isLiveRailEditingMode == true)
+        let layoutAfterResize = renderStore.resolvedPhysicalLayout(for: .right, totalHeight: railHeight)
+        let firstItemAfterResize = try #require(layoutAfterResize.first(where: { $0.pod.id == liveFirstAnchor }))
+        let liveFirstSpanAfter = firstItemAfterResize.isSharedMajorSubBar
+            ? firstItemAfterResize.drawerSpanH
+            : firstItemAfterResize.spanH
+        #expect(
+            abs(liveFirstSpanAfter - liveFirstSpanBefore) > 20.0,
+            "Expected sculptResizeCluster to noticeably resize cluster span"
+        )
+
+        let frame2 = try captureBitmap(of: hosting, in: window, appearance: appearance)
+        let resizePixelDiff = differingPixelCount(frame1, frame2)
+        #expect(
+            resizePixelDiff > 40,
+            "Expected LiveRailSculptorStripView pixels to update live on sculptResizeCluster while still in Sculpt Mode (diff=\(resizePixelDiff))"
+        )
+
+        // Edit 2: Reorder cluster while STILL remaining in Sculpt Mode
+        renderStore.reorderCluster(
+            anchorPodId: liveFirstAnchor,
+            beforeOrAfterTargetPodId: liveLastAnchor,
+            placeAfter: true
+        )
+        #expect(renderStore.isLiveRailEditingMode == true)
+        let layoutAfterReorder = renderStore.resolvedPhysicalLayout(for: .right, totalHeight: railHeight)
+        let clustersAfterReorder = RailSpatialEngine.groupAdjacentClusters(from: layoutAfterReorder)
+        #expect(clustersAfterReorder.last?.items.contains(where: { $0.pod.id == liveFirstAnchor }) == true)
+
+        let frame3 = try captureBitmap(of: hosting, in: window, appearance: appearance)
+        let reorderPixelDiff = differingPixelCount(frame2, frame3)
+        #expect(
+            reorderPixelDiff > 40,
+            "Expected LiveRailSculptorStripView pixels to update live on reorderCluster while still in Sculpt Mode (diff=\(reorderPixelDiff))"
+        )
     }
 }

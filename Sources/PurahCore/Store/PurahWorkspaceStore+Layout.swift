@@ -61,11 +61,50 @@ final class PurahLayoutCache {
 /// Drawer width/height budgets, rail capacity calculations, pagination, and
 /// physical layout resolution.
 extension PurahWorkspaceStore {
+    /// Registers read-only `@Observable` property dependencies for layout solvers
+    /// **before** consulting the `@ObservationIgnored` `layoutCache`.
+    ///
+    /// Without this, a SwiftUI view whose call hits a warm `layoutCache` (for
+    /// example `LiveRailSculptorStripView` after `PassThroughHostingView` or a
+    /// parent view pre-warmed the cache) returns early without reading `pods`
+    /// or other observable layout inputs, leaving SwiftUI unsubscribed to
+    /// subsequent layout mutations.
+    private func registerLayoutObservationDependencies(
+        for edge: MountEdge? = nil,
+        includeDrawerInteraction: Bool = false
+    ) {
+        _ = pods
+        _ = isDynamicBreathingEnabled
+        _ = isLiveRailEditingMode
+        _ = isRehearsingBreathingInSculptor
+        _ = railBarWidth
+        _ = customPodWidths
+        _ = externalDecomposedSnapshot
+        _ = displayTargetMode
+        _ = mediaDisplay.pluginStorageRevision
+        switch edge {
+        case .left:
+            _ = leftRailPage
+        case .right:
+            _ = rightRailPage
+        case nil:
+            _ = leftRailPage
+            _ = rightRailPage
+        }
+        if includeDrawerInteraction {
+            _ = hoveredPodId
+            _ = activeDrawerPodId
+            _ = activeDrawerItemId
+            _ = pinnedDrawerItemIds
+        }
+    }
+
     /// Monotonic revision for layout-affecting state. Package-visible so the
     /// hosting view can use it as an O(1) cache key instead of re-solving the
     /// pagination/layout on every cursor move.
     package var layoutRevision: UInt64 {
-        layoutCache.revision
+        registerLayoutObservationDependencies()
+        return layoutCache.revision
     }
 
     public func defaultDrawerWidth(forPodId podId: String, baseWidth: Double = 290.0) -> CGFloat {
@@ -234,12 +273,13 @@ extension PurahWorkspaceStore {
 
 
     public func isBreathingActive(for edge: MountEdge, totalHeight: Double? = nil) -> Bool {
+        registerLayoutObservationDependencies(for: edge)
         guard (!isLiveRailEditingMode || isRehearsingBreathingInSculptor) && isDynamicBreathingEnabled else { return false }
         let refH = totalHeight ?? layoutCache.lastKnownTotalHeight[edge] ?? max(Double(availableScreenHeight(for: edge)), 600.0)
         let isSculptingRails = isLiveRailEditingMode && !isRehearsingBreathingInSculptor
         let curRailPage = currentRailPage(for: edge)
         let cacheKey = PurahLayoutCache.BreathingCacheKey(
-            revision: layoutRevision,
+            revision: layoutCache.revision,
             height: (refH * 2.0).rounded() / 2.0,
             isDynamicBreathingEnabled: isDynamicBreathingEnabled,
             isSculptingRails: isSculptingRails,
@@ -331,10 +371,11 @@ extension PurahWorkspaceStore {
 
 
     public func paginatedPods(for edge: MountEdge, totalHeight: Double) -> [[SlotPod]] {
+        registerLayoutObservationDependencies(for: edge)
         layoutCache.lastKnownTotalHeight[edge] = totalHeight
         let isSculpting = isLiveRailEditingMode && !isRehearsingBreathingInSculptor
         let key = PurahLayoutCache.PaginationCacheKey(
-            revision: layoutRevision,
+            revision: layoutCache.revision,
             height: (totalHeight * 2.0).rounded() / 2.0,
             isDynamicBreathingEnabled: isDynamicBreathingEnabled,
             isSculptingRails: isSculpting
@@ -574,11 +615,12 @@ extension PurahWorkspaceStore {
     }
 
     public func resolvedPhysicalLayout(for edge: MountEdge, totalHeight: Double) -> [ResolvedPodLayoutItem] {
+        registerLayoutObservationDependencies(for: edge, includeDrawerInteraction: true)
         layoutCache.lastKnownTotalHeight[edge] = totalHeight
         let curPage = currentRailPage(for: edge)
         let isSculptingRails = isLiveRailEditingMode && !isRehearsingBreathingInSculptor
         let key = PurahLayoutCache.LayoutCacheKey(
-            revision: layoutRevision,
+            revision: layoutCache.revision,
             height: (totalHeight * 2.0).rounded() / 2.0,
             isDynamicBreathingEnabled: isDynamicBreathingEnabled,
             isSculptingRails: isSculptingRails,
