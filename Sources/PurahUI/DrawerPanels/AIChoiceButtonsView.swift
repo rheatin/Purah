@@ -38,11 +38,26 @@ struct AIChoiceButtonsView: View {
                             .foregroundColor(accentColor)
                     }
                     .buttonStyle(TactileButtonStyle())
+                    .help(choice)
+                    .accessibilityLabel(choice)
                 }
             }
+            .padding(.trailing, 14)
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .focusable(false)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .mask(
+            HStack(spacing: 0) {
+                Color.black
+                LinearGradient(
+                    colors: [.black, .clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: 18)
+            }
+        )
+        .padding(.trailing, 4)
     }
 }
