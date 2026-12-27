@@ -120,7 +120,6 @@ public struct CachedInlineMarkdownView: View, Equatable {
     public let isDark: Bool
     public let themePackId: String
     public let rendersChecklists: Bool
-    public let allowsTextSelection: Bool
     public let assetsDirectory: URL?
     public let onToggleChecklist: ((Int) -> Void)?
     public let onRequestEdit: (() -> Void)?
@@ -132,7 +131,6 @@ public struct CachedInlineMarkdownView: View, Equatable {
         isDark: Bool,
         themePackId: String = "",
         rendersChecklists: Bool? = nil,
-        allowsTextSelection: Bool = true,
         assetsDirectory: URL? = nil,
         onToggleChecklist: ((Int) -> Void)? = nil,
         onRequestEdit: (() -> Void)? = nil
@@ -143,7 +141,6 @@ public struct CachedInlineMarkdownView: View, Equatable {
         self.isDark = isDark
         self.themePackId = themePackId
         self.rendersChecklists = rendersChecklists ?? (onToggleChecklist != nil)
-        self.allowsTextSelection = allowsTextSelection
         self.assetsDirectory = assetsDirectory
         self.onToggleChecklist = onToggleChecklist
         self.onRequestEdit = onRequestEdit
@@ -156,7 +153,6 @@ public struct CachedInlineMarkdownView: View, Equatable {
             && lhs.isDark == rhs.isDark
             && lhs.themePackId == rhs.themePackId
             && lhs.rendersChecklists == rhs.rendersChecklists
-            && lhs.allowsTextSelection == rhs.allowsTextSelection
             && lhs.assetsDirectory == rhs.assetsDirectory
     }
 
@@ -167,7 +163,6 @@ public struct CachedInlineMarkdownView: View, Equatable {
             accentColor: accentColor,
             showsScrollToBottomButton: false,
             autoFollowTail: false,
-            allowsTextSelection: allowsTextSelection,
             assetsDirectory: assetsDirectory,
             onToggleChecklist: rendersChecklists ? onToggleChecklist : nil,
             onRequestEdit: onRequestEdit
@@ -184,7 +179,6 @@ public struct InteractiveMarkdownPreviewView: View {
     public let accentColor: Color
     public let showsScrollToBottomButton: Bool
     public let autoFollowTail: Bool
-    public let allowsTextSelection: Bool
     public let assetsDirectory: URL?
     public let onToggleChecklist: ((Int) -> Void)?
     public let onRequestEdit: (() -> Void)?
@@ -211,7 +205,6 @@ public struct InteractiveMarkdownPreviewView: View {
         accentColor: Color,
         showsScrollToBottomButton: Bool,
         autoFollowTail: Bool,
-        allowsTextSelection: Bool,
         assetsDirectory: URL?,
         onToggleChecklist: ((Int) -> Void)?,
         onRequestEdit: (() -> Void)?,
@@ -222,7 +215,6 @@ public struct InteractiveMarkdownPreviewView: View {
         self.accentColor = accentColor
         self.showsScrollToBottomButton = showsScrollToBottomButton
         self.autoFollowTail = autoFollowTail
-        self.allowsTextSelection = allowsTextSelection
         self.assetsDirectory = assetsDirectory
         self.onToggleChecklist = onToggleChecklist
         self.onRequestEdit = onRequestEdit
@@ -236,7 +228,6 @@ public struct InteractiveMarkdownPreviewView: View {
         accentColor: Color,
         showsScrollToBottomButton: Bool = true,
         autoFollowTail: Bool = true,
-        allowsTextSelection: Bool = true,
         assetsDirectory: URL? = nil,
         onToggleChecklist: ((Int) -> Void)? = nil,
         onRequestEdit: (() -> Void)? = nil
@@ -247,7 +238,6 @@ public struct InteractiveMarkdownPreviewView: View {
             accentColor: accentColor,
             showsScrollToBottomButton: showsScrollToBottomButton,
             autoFollowTail: autoFollowTail,
-            allowsTextSelection: allowsTextSelection,
             assetsDirectory: assetsDirectory,
             onToggleChecklist: onToggleChecklist,
             onRequestEdit: onRequestEdit,
@@ -288,7 +278,6 @@ public struct InteractiveMarkdownPreviewView: View {
             accentColor: accentColor,
             showsScrollToBottomButton: showsScrollToBottomButton,
             autoFollowTail: autoFollowTail,
-            allowsTextSelection: true,
             assetsDirectory: assetsDirectory,
             onToggleChecklist: onToggleChecklist,
             onRequestEdit: onRequestEdit,
@@ -357,7 +346,8 @@ public struct InteractiveMarkdownPreviewView: View {
                                     .modifier(
                                         PurahInlineCodeTextRendererModifier(
                                             isEnabled: Self.blockContainsInlineCode(block),
-                                            isDark: colorScheme == .dark,
+                                            fillColor: resolvedTokens.recessedWellFill,
+                                            borderColor: resolvedTokens.cardBorder,
                                             capsuleRadius: capsuleRadius
                                         )
                                     )
@@ -369,7 +359,7 @@ public struct InteractiveMarkdownPreviewView: View {
                             .frame(height: 1)
                             .id("markdownBottomAnchor")
                     }
-                    .modifier(PurahConditionalTextSelectionModifier(isEnabled: allowsTextSelection))
+                    .textSelection(.enabled)
                     .padding(6)
                     .frame(maxWidth: .infinity, minHeight: 80, alignment: .topLeading)
                     .background {
@@ -455,7 +445,8 @@ public struct InteractiveMarkdownPreviewView: View {
                         .modifier(
                             PurahInlineCodeTextRendererModifier(
                                 isEnabled: Self.blockContainsInlineCode(block),
-                                isDark: colorScheme == .dark,
+                                fillColor: resolvedTokens.recessedWellFill,
+                                borderColor: resolvedTokens.cardBorder,
                                 capsuleRadius: capsuleRadius
                             )
                         )
@@ -463,7 +454,7 @@ public struct InteractiveMarkdownPreviewView: View {
                 }
             }
         }
-        .modifier(PurahConditionalTextSelectionModifier(isEnabled: allowsTextSelection))
+        .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -474,7 +465,6 @@ public struct InteractiveMarkdownPreviewView: View {
             accentColor: accentColor,
             showsScrollToBottomButton: false,
             autoFollowTail: false,
-            allowsTextSelection: allowsTextSelection,
             assetsDirectory: assetsDirectory,
             onToggleChecklist: onToggleChecklist,
             onRequestEdit: onRequestEdit,
@@ -1527,31 +1517,18 @@ struct PurahInlineCodeTextRenderer: TextRenderer {
     }
 }
 
-struct PurahConditionalTextSelectionModifier: ViewModifier {
-    let isEnabled: Bool
-
-    func body(content: Content) -> some View {
-        if isEnabled {
-            content.textSelection(.enabled)
-        } else {
-            content
-        }
-    }
-}
-
 private struct PurahInlineCodeTextRendererModifier: ViewModifier {
     let isEnabled: Bool
-    let isDark: Bool
+    let fillColor: Color
+    let borderColor: Color
     let capsuleRadius: CGFloat
-    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         if #available(macOS 15.0, *), isEnabled {
-            let tokens = PurahSurfaceTokens(colorScheme: colorScheme)
             content.textRenderer(
                 PurahInlineCodeTextRenderer(
-                    fillColor: tokens.recessedWellFill,
-                    borderColor: tokens.cardBorder,
+                    fillColor: fillColor,
+                    borderColor: borderColor,
                     capsuleRadius: capsuleRadius
                 )
             )

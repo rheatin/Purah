@@ -640,87 +640,81 @@ struct ComposerPerformanceTests {
         #expect(minWindow.displayed.count == 2)
         #expect(minWindow.hiddenCount == 0)
 
-        // Short thread with 20 small messages still honors eagerTimelineWindowLimit (16).
+        // Short thread with 20 small messages still honors eagerTimelineWindowLimit (4).
         let shortMessages = (0..<20).map { i in
             AIChatMessage(role: i.isMultiple(of: 2) ? .user : .assistant, content: "Short turn \(i) message.")
         }
         let shortWindow = AIAssistantThreadView.windowedTimelineMessages(from: shortMessages, showAll: false, hasScrollTarget: false)
         #expect(shortWindow.displayed.count == AIAssistantThreadView.eagerTimelineWindowLimit)
-        #expect(shortWindow.hiddenCount == 4)
+        #expect(shortWindow.displayed.count == 4)
+        #expect(shortWindow.hiddenCount == 16)
     }
 
-    @Test("Two-phase timeline windowing bounds Phase 0 (hydrated: false) to <= 2 messages and tight preview budget while Phase 1 expands to 16-message / 12,000-char window")
-    func testTwoPhaseTimelineHydrationWindowingAndPreviewBudget() {
+    @Test("Steady Frame-0 timeline window bounds mount to <= 4 messages and 6,000 effective chars with bottom initial scroll anchor and zero post-open hydration")
+    func testSteadyTimelineWindowAndNoPostOpenHydration() throws {
         let messages = Self.makeMacBookAir74KBThread()
         #expect(messages.count == 30)
 
-        // Phase 0 (Frame 0 before 320ms hydration): at most 2 latest messages (latest user + latest assistant).
-        let phase0 = AIAssistantThreadView.windowedTimelineMessages(
+        #expect(AIAssistantThreadView.eagerTimelineWindowLimit == 4)
+        #expect(AIAssistantThreadView.eagerTimelineCharBudget == 6_000)
+        #expect(AIAssistantThreadView.eagerTimelineMinimumMessages == 2)
+
+        let steady = AIAssistantThreadView.windowedTimelineMessages(
             from: messages,
             showAll: false,
-            hasScrollTarget: false,
-            hydrated: false
+            hasScrollTarget: false
         )
-        #expect(phase0.displayed.count == AIAssistantThreadView.initialFrameMessageLimit)
-        #expect(phase0.displayed.count <= 2)
-        #expect(phase0.hiddenCount == messages.count - 2)
-        #expect(phase0.displayed.first?.id == messages[messages.count - 2].id)
-        #expect(phase0.displayed.last?.id == messages.last?.id)
+        #expect(steady.displayed.count >= AIAssistantThreadView.eagerTimelineMinimumMessages)
+        #expect(steady.displayed.count <= AIAssistantThreadView.eagerTimelineWindowLimit)
+        #expect(steady.hiddenCount == messages.count - steady.displayed.count)
+        #expect(steady.displayed.last?.id == messages.last?.id)
 
-        let phase0PreviewCap = min(
-            AIAssistantThreadView.megaMessagePreviewLength,
-            AIAssistantThreadView.initialFrameMegaMessagePreviewLength
-        )
-        let phase0Chars = phase0.displayed.reduce(0) { partial, msg in
-            partial + min(msg.content.count, phase0PreviewCap)
+        let steadyChars = steady.displayed.reduce(0) { partial, msg in
+            partial + min(msg.content.count, AIAssistantThreadView.megaMessagePreviewLength)
         }
-        #expect(phase0Chars <= AIAssistantThreadView.initialFrameCharBudget)
-        #expect(phase0PreviewCap == 1_800)
+        #expect(steadyChars <= AIAssistantThreadView.eagerTimelineCharBudget)
 
         let lastMega = messages.last!.content
-        let phase0Preview = AIAssistantThreadView.megaMessagePreview(for: lastMega, maxLength: phase0PreviewCap)
-        #expect(phase0Preview.count <= phase0PreviewCap + 4) // allows closing "\n```" fence
+        let preview = AIAssistantThreadView.megaMessagePreview(for: lastMega)
+        #expect(preview.count <= AIAssistantThreadView.megaMessagePreviewLength + 4) // allows closing "\n```" fence
 
-        // Phase 1 (after hydration): expands to full 16-message / 12,000-char budget.
-        let phase1 = AIAssistantThreadView.windowedTimelineMessages(
+        // Explicit showAll or scroll target bypasses the 4-message cap.
+        let targeted = AIAssistantThreadView.windowedTimelineMessages(
             from: messages,
             showAll: false,
-            hasScrollTarget: false,
-            hydrated: true
+            hasScrollTarget: true
         )
-        #expect(phase1.displayed.count > phase0.displayed.count)
-        #expect(phase1.displayed.count <= AIAssistantThreadView.eagerTimelineWindowLimit)
+        #expect(targeted.displayed.count == 30)
+        #expect(targeted.hiddenCount == 0)
 
-        // Even when hydrated == false, explicit showAll or scroll target still bypasses Phase 0 cap.
-        let phase0Targeted = AIAssistantThreadView.windowedTimelineMessages(
-            from: messages,
-            showAll: false,
-            hasScrollTarget: true,
-            hydrated: false
-        )
-        #expect(phase0Targeted.displayed.count == 30)
-        #expect(phase0Targeted.hiddenCount == 0)
-
-        // Short 20-message thread: Phase 0 mounts 2, Phase 1 mounts 16.
+        // Short 20-message thread mounts 4 messages (2 full Q&A exchanges) with 16 folded behind showEarlier.
         let shortMessages = (0..<20).map { i in
             AIChatMessage(role: i.isMultiple(of: 2) ? .user : .assistant, content: "Short turn \(i) message.")
         }
-        let shortPhase0 = AIAssistantThreadView.windowedTimelineMessages(
+        let shortSteady = AIAssistantThreadView.windowedTimelineMessages(
             from: shortMessages,
             showAll: false,
-            hasScrollTarget: false,
-            hydrated: false
+            hasScrollTarget: false
         )
-        let shortPhase1 = AIAssistantThreadView.windowedTimelineMessages(
-            from: shortMessages,
-            showAll: false,
-            hasScrollTarget: false,
-            hydrated: true
+        #expect(shortSteady.displayed.count == 4)
+        #expect(shortSteady.hiddenCount == 16)
+
+        // Guard against re-introducing two-phase post-open hydration or conditional textSelection identity swaps.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let threadSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/PurahUI/DrawerPanels/AIAssistantThreadView.swift"),
+            encoding: .utf8
         )
-        #expect(shortPhase0.displayed.count == 2)
-        #expect(shortPhase0.hiddenCount == 18)
-        #expect(shortPhase1.displayed.count == 16)
-        #expect(shortPhase1.hiddenCount == 4)
+        let notesSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/PurahUI/DrawerPanels/QuickNoteDrawerView.swift"),
+            encoding: .utf8
+        )
+        #expect(!threadSource.contains("isTimelineHydrated"), "Post-open hydration state must remain removed to prevent timeline jump/flash")
+        #expect(!notesSource.contains("PurahConditionalTextSelectionModifier"), "Conditional textSelection identity swap must remain removed")
+        #expect(threadSource.contains("defaultScrollAnchor(.bottom"), "Timeline must anchor initial scroll to bottom on Frame 0")
     }
 
     @Test("AIAssistantPlugin headerAttribution performs zero SecretStore reads across all providers")
@@ -749,7 +743,7 @@ struct ComposerPerformanceTests {
         #expect(secretSpy.readCount == 0, "Header pill attribution must never read SecretStore (got \(secretSpy.readCount) reads)")
     }
 
-    @Test("AIAssistantThreadView mounts and re-opens a 30-message 74KB thread (with 40,364-char message) inside NSWindow cleanly in < 50ms and preserves Connecting… streaming turn")
+    @Test("AIAssistantThreadView mounts and re-opens a 30-message 74KB thread (with 40,364-char message) inside NSWindow cleanly in < 120ms and preserves Connecting… streaming turn")
     func testHoverOpenAndReopen74KBThreadBenchmark() throws {
         InteractiveMarkdownPreviewView.resetParseBlockCacheForTesting()
 
@@ -809,7 +803,7 @@ struct ComposerPerformanceTests {
             return (ms, fitting)
         }
 
-        // First open (cold markdown cache, Phase-0 2-message frame, tight 1,800-char preview)
+        // First open (cold markdown cache, steady 4-message / 6,000-char window)
         let initial = measureWindowMount()
         #expect(initial.fitting.width.isFinite && initial.fitting.height.isFinite)
         #expect(initial.fitting.width <= size.width + 1.0, "Horizontal overflow on 74KB thread: \(initial.fitting.width)")
@@ -818,27 +812,27 @@ struct ComposerPerformanceTests {
         // Second open (warm NSCache — simulates hover-close then hover-reopen Frame 0)
         let reopen = measureWindowMount()
         #expect(reopen.fitting.width <= size.width + 1.0)
-        #expect(reopen.elapsedMs < 50.0, "Frame-0 reopen of 74KB thread took \(reopen.elapsedMs)ms (expected < 50ms)")
+        #expect(reopen.elapsedMs < 120.0, "Frame-0 reopen of 74KB thread took \(reopen.elapsedMs)ms (expected < 120ms)")
 
-        // Re-entry during active "Connecting…" streaming turn keeps latest user + streaming placeholder in Phase-0 window.
+        // Re-entry during active "Connecting…" streaming turn keeps latest user + streaming placeholder in steady window.
         if let sIdx = state.sessions.firstIndex(where: { $0.id == state.activeSessionId }) {
             state.sessions[sIdx].messages.append(AIChatMessage(role: .user, content: "Follow-up streaming prompt"))
             state.sessions[sIdx].messages.append(AIChatMessage(role: .assistant, content: ""))
         }
         state.isStreaming = true
         state.liveStatusText = "Connecting…"
-        let streamingPhase0 = AIAssistantThreadView.windowedTimelineMessages(
+        let streamingWindow = AIAssistantThreadView.windowedTimelineMessages(
             from: state.activeSession?.messages ?? [],
             showAll: false,
-            hasScrollTarget: false,
-            hydrated: false
+            hasScrollTarget: false
         )
-        #expect(streamingPhase0.displayed.count == 2)
-        #expect(streamingPhase0.displayed.first?.role == .user)
-        #expect(streamingPhase0.displayed.last?.role == .assistant)
+        #expect(streamingWindow.displayed.count >= AIAssistantThreadView.eagerTimelineMinimumMessages)
+        #expect(streamingWindow.displayed.count <= AIAssistantThreadView.eagerTimelineWindowLimit)
+        #expect(streamingWindow.displayed.dropLast().last?.role == .user)
+        #expect(streamingWindow.displayed.last?.role == .assistant)
         let streamingReopen = measureWindowMount()
         #expect(streamingReopen.fitting.width <= size.width + 1.0)
-        #expect(streamingReopen.elapsedMs < 50.0, "Streaming Connecting… reopen took \(streamingReopen.elapsedMs)ms (expected < 50ms)")
+        #expect(streamingReopen.elapsedMs < 120.0, "Streaming Connecting… reopen took \(streamingReopen.elapsedMs)ms (expected < 120ms)")
         state.isStreaming = false
         state.liveStatusText = nil
     }

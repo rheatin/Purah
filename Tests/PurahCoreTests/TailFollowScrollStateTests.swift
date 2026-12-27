@@ -1075,6 +1075,152 @@ struct TailFollowScrollStateTests {
             )
         }
     }
+
+    @Test("Live AIAssistantThreadView with defaultScrollAnchor(.bottom, for: .initialOffset) opens at bottom and keeps 0.0pt drift when user scrolls up mid-stream")
+    @MainActor
+    func testLiveTimelineDefaultScrollAnchorOpensAtBottomAndZeroDriftOnMidStreamScrollUp() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("purah-live-scroll-anchor-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let suiteName = TestDefaults.uniqueName("ai_live_scroll_anchor")
+        let defaults = TestDefaults.make(suiteName)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let storage = ScopedPluginStorage(pluginId: "ai_live_scroll_anchor", defaults: defaults)
+        let fileStorage = PurahPluginFileStorage(pluginId: "ai_live_scroll_anchor", customBaseDirectory: tempDir)
+        let repo = PurahDiskRepository<AIChatSession>(pluginId: "ai_live_scroll_anchor", customStorage: fileStorage)
+        let memoryStore = PersonalMemoryStore(fileStorage: fileStorage)
+        let transcriptStore = AISessionTranscriptStore(fileStorage: fileStorage)
+        let store = PurahWorkspaceStore(userDefaults: defaults)
+        let state = AIAssistantPluginState(
+            storage: storage,
+            repository: repo,
+            memoryStore: memoryStore,
+            transcriptStore: transcriptStore
+        )
+        state.boundStore = store
+
+        let paragraph = String(repeating: "Detailed streaming explanation line for scroll anchor verification.\n", count: 8)
+        state.sessions[0].messages = [
+            AIChatMessage(role: .user, content: "Explain initial scroll anchor behavior."),
+            AIChatMessage(role: .assistant, content: "### Overview\n\(paragraph)", resolvedModel: "gpt-4o"),
+            AIChatMessage(role: .user, content: "Stream a longer breakdown now."),
+            AIChatMessage(role: .assistant, content: "### Streaming Part 1\n\(paragraph)", resolvedModel: "gpt-4o")
+        ]
+        state.isStreaming = true
+        state.liveStatusText = "Streaming…"
+
+        let size = CGSize(width: 394, height: 340)
+        let appearance = try #require(NSAppearance(named: .darkAqua))
+        let rootView = AIAssistantThreadView(
+            role: AIRolePreset.from(action: .ask),
+            state: state,
+            store: store,
+            cardWidth: size.width,
+            cardHeight: size.height,
+            initialComposerExpanded: false
+        )
+        .environment(\.colorScheme, .dark)
+        .environment(\.purahContextMenuEnabled, false)
+        .frame(width: size.width, height: size.height)
+
+        let hostingView = NSHostingView(rootView: rootView)
+        hostingView.frame = NSRect(origin: .zero, size: size)
+        hostingView.appearance = appearance
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: size.width, height: size.height),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.appearance = appearance
+        window.contentView = hostingView
+        defer {
+            state.isStreaming = false
+            window.orderOut(nil)
+        }
+
+        window.orderBack(nil)
+        hostingView.layoutSubtreeIfNeeded()
+        hostingView.displayIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+        hostingView.layoutSubtreeIfNeeded()
+
+        let scrollView = try #require(
+            Self.findPrimaryTimelineScrollView(in: hostingView),
+            "Could not locate timeline NSScrollView"
+        )
+        let docView = try #require(scrollView.documentView, "Timeline NSScrollView missing documentView")
+        let clipView = scrollView.contentView
+
+        let initialViewportHeight = clipView.bounds.height
+        let initialDocHeight = docView.bounds.height
+        #expect(initialDocHeight > initialViewportHeight + 60, "Seeded 4-message timeline must overflow viewport")
+
+        // 1. Frame-0 initial scroll offset must already be anchored at the bottom (no top-to-bottom jump).
+        let maxInitialOffsetY = max(0, initialDocHeight - initialViewportHeight)
+        let initialOffsetY = clipView.bounds.origin.y
+        let initialDistanceFromBottom: CGFloat = docView.isFlipped
+            ? max(0, maxInitialOffsetY - initialOffsetY)
+            : max(0, initialOffsetY)
+        #expect(
+            initialDistanceFromBottom <= 8.0,
+            "Timeline with defaultScrollAnchor(.bottom, for: .initialOffset) must open at bottom (distanceFromBottom=\(initialDistanceFromBottom), offsetY=\(initialOffsetY), maxOffsetY=\(maxInitialOffsetY))"
+        )
+
+        // 2. Simulate user scrolling upward mid-stream via a real scrollWheel event.
+        if let cgScroll = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .pixel,
+            wheelCount: 1,
+            wheel1: 120,
+            wheel2: 0,
+            wheel3: 0
+        ), let nsScroll = NSEvent(cgEvent: cgScroll) {
+            scrollView.scrollWheel(with: nsScroll)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            scrollView.scrollWheel(with: nsScroll)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.12))
+        }
+
+        let scrolledUpOriginY = clipView.bounds.origin.y
+        let scrolledUpDistanceFromBottom: CGFloat = docView.isFlipped
+            ? max(0, max(0, docView.bounds.height - clipView.bounds.height) - scrolledUpOriginY)
+            : max(0, scrolledUpOriginY)
+        #expect(
+            scrolledUpDistanceFromBottom >= 40.0,
+            "Upward scrollWheel event should move viewport away from bottom (got distanceFromBottom=\(scrolledUpDistanceFromBottom))"
+        )
+
+        // 3. Append multiple streaming token chunks while user remains scrolled up.
+        let heightBeforeStream = docView.bounds.height
+        for chunkIdx in 1...8 {
+            state.sessions[0].messages[3].content += "\n- Streaming chunk #\(chunkIdx): verifying zero scroll drift while reading earlier turns.\n"
+            hostingView.needsLayout = true
+            hostingView.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.04))
+        }
+        // Let any throttled 80ms streaming scroll task flush if it were mistakenly scheduled.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.16))
+        hostingView.layoutSubtreeIfNeeded()
+
+        let heightAfterStream = docView.bounds.height
+        #expect(heightAfterStream > heightBeforeStream + 40, "Streaming chunks must grow timeline document height")
+
+        // 4. Verify 0.0pt drift: visible reading position stays rock-solid while content grows below.
+        let finalOriginY = clipView.bounds.origin.y
+        let drift = abs(finalOriginY - scrolledUpOriginY)
+        #expect(
+            drift <= 0.5,
+            "Mid-stream user scroll-up drifted by \(drift)pt (from \(scrolledUpOriginY) to \(finalOriginY))"
+        )
+    }
 }
 
 @Observable
