@@ -1118,15 +1118,46 @@ public struct InteractiveMarkdownPreviewView: View {
         return segments
     }
 
-    private static var parseBlockCache: [String: [PreviewBlock]] = [:]
-    private static var parseBlockCacheOrder: [String] = []
-    private static let parseBlockCacheLimit = 64
-    private static let parseBlockMaxCacheChars = 32_768
+    private final class CachedMarkdownBlocksBox {
+        let markdown: String
+        let blocks: [PreviewBlock]
+
+        init(markdown: String, blocks: [PreviewBlock]) {
+            self.markdown = markdown
+            self.blocks = blocks
+        }
+    }
+
+    private static let parseBlockCache: NSCache<NSString, CachedMarkdownBlocksBox> = {
+        let cache = NSCache<NSString, CachedMarkdownBlocksBox>()
+        cache.countLimit = 256
+        cache.totalCostLimit = 4 * 1024 * 1024
+        return cache
+    }()
+
+    static func resetParseBlockCacheForTesting() {
+        parseBlockCache.removeAllObjects()
+    }
+
+    static func parseBlockCacheKey(for markdown: String) -> NSString {
+        let utf8Count = markdown.utf8.count
+        if utf8Count <= 512 {
+            return markdown as NSString
+        }
+        var fnv64: UInt64 = 0xcbf29ce484222325
+        for byte in markdown.utf8 {
+            fnv64 ^= UInt64(byte)
+            fnv64 &*= 0x100000001b3
+        }
+        let prefix = markdown.prefix(24)
+        let suffix = markdown.suffix(24)
+        return "len:\(utf8Count)|h:\(String(fnv64, radix: 16))|p:\(prefix)|s:\(suffix)" as NSString
+    }
 
     static func parseBlocks(from markdown: String) -> [PreviewBlock] {
-        let shouldCache = markdown.count <= parseBlockMaxCacheChars
-        if shouldCache, let cached = parseBlockCache[markdown] {
-            return cached
+        let cacheKey = parseBlockCacheKey(for: markdown)
+        if let cached = parseBlockCache.object(forKey: cacheKey), cached.markdown == markdown {
+            return cached.blocks
         }
         // Math is rewritten before the block pass, so table cells and headings
         // get the same treatment. The renderer skips fenced and inline code,
@@ -1202,16 +1233,12 @@ public struct InteractiveMarkdownPreviewView: View {
             i += 1
         }
 
-        if shouldCache {
-            if parseBlockCache[markdown] == nil {
-                parseBlockCacheOrder.append(markdown)
-                if parseBlockCacheOrder.count > parseBlockCacheLimit {
-                    let evicted = parseBlockCacheOrder.removeFirst()
-                    parseBlockCache.removeValue(forKey: evicted)
-                }
-            }
-            parseBlockCache[markdown] = blocks
-        }
+        let estimatedCost = max(1, markdown.utf8.count * 2 + blocks.count * 64)
+        parseBlockCache.setObject(
+            CachedMarkdownBlocksBox(markdown: markdown, blocks: blocks),
+            forKey: cacheKey,
+            cost: estimatedCost
+        )
         return blocks
     }
 

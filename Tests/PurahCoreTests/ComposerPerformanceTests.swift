@@ -511,6 +511,281 @@ struct ComposerPerformanceTests {
         #expect(state.voiceInputService.isRecording == false)
     }
 
+    // MARK: - 4. Hover-to-Open Markdown Cache, Mega-Message Folding & Char-Budgeted Windowing
+
+    @Test("InteractiveMarkdownPreviewView.parseBlocks caches 40KB markdown cleanly via bounded NSCache with compact collision-safe keys")
+    func testMarkdownParseBlocksBoundedNSCache() {
+        InteractiveMarkdownPreviewView.resetParseBlockCacheForTesting()
+
+        let megaMarkdown = Self.makeMegaMarkdown(targetChars: 40_364)
+        #expect(megaMarkdown.count == 40_364)
+
+        let shortKey = InteractiveMarkdownPreviewView.parseBlockCacheKey(for: "# Short heading\n- item 1") as String
+        #expect(shortKey == "# Short heading\n- item 1")
+
+        let longKey = InteractiveMarkdownPreviewView.parseBlockCacheKey(for: megaMarkdown) as String
+        #expect(longKey.hasPrefix("len:"))
+        #expect(longKey.count < 160, "Long markdown cache key must stay compact (got \(longKey.count) chars)")
+
+        // Two long strings sharing exact length, prefix, and suffix but differing in the middle must not collide.
+        var mutatedChars = Array(megaMarkdown)
+        let midIdx = mutatedChars.count / 2
+        mutatedChars[midIdx] = (mutatedChars[midIdx] == "X") ? "Y" : "X"
+        let mutatedMarkdown = String(mutatedChars)
+        #expect(mutatedMarkdown.count == megaMarkdown.count)
+        let mutatedKey = InteractiveMarkdownPreviewView.parseBlockCacheKey(for: mutatedMarkdown) as String
+        #expect(mutatedKey != longKey, "FNV-64 hash must distinguish middle-character mutations")
+
+        // Cold parse populates NSCache; repeated parses hit O(1) cache.
+        let coldBlocks = InteractiveMarkdownPreviewView.parseBlocks(from: megaMarkdown)
+        #expect(!coldBlocks.isEmpty)
+
+        let clock = ContinuousClock()
+        var warmBlocks: [InteractiveMarkdownPreviewView.PreviewBlock] = []
+        let warmElapsed = clock.measure {
+            for _ in 0..<20 {
+                warmBlocks = InteractiveMarkdownPreviewView.parseBlocks(from: megaMarkdown)
+            }
+        }
+        let warmMs = Double(warmElapsed.components.seconds) * 1_000.0
+            + Double(warmElapsed.components.attoseconds) / 1e15
+
+        #expect(warmBlocks == coldBlocks)
+        #expect(warmMs < 25.0, "20 cached 40KB parseBlocks hits took \(warmMs)ms (expected < 25ms)")
+
+        let mutatedBlocks = InteractiveMarkdownPreviewView.parseBlocks(from: mutatedMarkdown)
+        #expect(mutatedBlocks != coldBlocks)
+    }
+
+    @Test("Mega-message preview snaps cleanly to whitespace/newline boundaries and balances unclosed code fences")
+    func testMegaMessagePreviewSnappingAndFenceBalancing() {
+        // Short message is untouched.
+        let short = "Short reply with `code`."
+        #expect(AIAssistantThreadView.megaMessagePreview(for: short) == short)
+
+        // Paragraph boundary snapping: should snap cleanly to a newline without chopping a word.
+        let line = "This is a clean markdown paragraph line with enough words to test snapping.\n"
+        let longProse = String(repeating: line, count: 80) // ~6,080 chars
+        let prosePreview = AIAssistantThreadView.megaMessagePreview(for: longProse)
+        #expect(prosePreview.count <= AIAssistantThreadView.megaMessagePreviewLength)
+        #expect(prosePreview.hasSuffix("testing snapping.") || prosePreview.hasSuffix("test snapping."))
+        #expect(!prosePreview.hasSuffix("```"))
+
+        // Unclosed triple-backtick fence inside preview gets cleanly closed.
+        let intro = String(repeating: "Intro summary line for analysis.\n", count: 60) // ~1,980 chars
+        let codeLines = String(repeating: "let value = computeLatencyMetric(sample: 42)\n", count: 80)
+        let fencedMega = "\(intro)\n```swift\n\(codeLines)```\nTrailing conclusion."
+        #expect(fencedMega.count > AIAssistantThreadView.megaMessageCollapseThreshold)
+
+        let fencedPreview = AIAssistantThreadView.megaMessagePreview(for: fencedMega)
+        #expect(fencedPreview.hasSuffix("\n```"), "Unclosed code fence in preview must be auto-closed with \\n```")
+        let fenceOccurrences = fencedPreview.components(separatedBy: "```").count - 1
+        #expect(fenceOccurrences % 2 == 0, "Preview must have balanced triple-backtick fences (got \(fenceOccurrences))")
+
+        let parsed = InteractiveMarkdownPreviewView.parseBlocks(from: fencedPreview)
+        let hasCodeBlock = parsed.contains { block in
+            if case .codeBlock(_, let lang, _) = block { return lang == "swift" }
+            return false
+        }
+        #expect(hasCodeBlock, "Balanced preview must parse cleanly into a Swift codeBlock")
+
+        // Balanced fences before the cut point should NOT gain an extra closing fence.
+        let balancedPrefix = "```swift\nlet a = 1\n```\n" + String(repeating: "Normal paragraph text line.\n", count: 160)
+        let balancedPreview = AIAssistantThreadView.megaMessagePreview(for: balancedPrefix)
+        let balancedFences = balancedPreview.components(separatedBy: "```").count - 1
+        #expect(balancedFences == 2, "Already balanced preview must keep exact 2 fences (got \(balancedFences))")
+    }
+
+    @Test("Character-budgeted timeline windowing bounds initial mounted chars on a 30-message 74KB thread while always keeping latest 2 messages")
+    func testCharacterBudgetedTimelineWindowing() {
+        let messages = Self.makeMacBookAir74KBThread()
+        #expect(messages.count == 30)
+        let totalChars = messages.reduce(0) { $0 + $1.content.count }
+        #expect(totalChars >= 70_000)
+
+        let window = AIAssistantThreadView.windowedTimelineMessages(
+            from: messages,
+            showAll: false,
+            hasScrollTarget: false
+        )
+        #expect(window.displayed.count >= AIAssistantThreadView.eagerTimelineMinimumMessages)
+        #expect(window.displayed.count <= AIAssistantThreadView.eagerTimelineWindowLimit)
+        #expect(window.hiddenCount == messages.count - window.displayed.count)
+        #expect(window.hiddenCount > 0, "74KB 30-message thread must fold earlier messages behind showEarlier pill")
+        #expect(window.displayed.last?.id == messages.last?.id)
+
+        let effectiveMountedChars = window.displayed.reduce(0) { partial, msg in
+            partial + min(msg.content.count, AIAssistantThreadView.megaMessagePreviewLength)
+        }
+        #expect(
+            effectiveMountedChars <= AIAssistantThreadView.eagerTimelineCharBudget,
+            "Initial mounted char budget exceeded: \(effectiveMountedChars) > \(AIAssistantThreadView.eagerTimelineCharBudget)"
+        )
+
+        // Expanding all or jumping to a scroll target reveals the entire 30-message thread.
+        let expanded = AIAssistantThreadView.windowedTimelineMessages(from: messages, showAll: true, hasScrollTarget: false)
+        #expect(expanded.displayed.count == 30)
+        #expect(expanded.hiddenCount == 0)
+
+        let targeted = AIAssistantThreadView.windowedTimelineMessages(from: messages, showAll: false, hasScrollTarget: true)
+        #expect(targeted.displayed.count == 30)
+        #expect(targeted.hiddenCount == 0)
+
+        // Even when the latest 2 messages are huge, minimum 2 messages remain visible.
+        let twoMassive = [
+            AIChatMessage(role: .user, content: String(repeating: "u", count: 20_000)),
+            AIChatMessage(role: .assistant, content: String(repeating: "a", count: 40_364))
+        ]
+        let minWindow = AIAssistantThreadView.windowedTimelineMessages(from: twoMassive, showAll: false, hasScrollTarget: false)
+        #expect(minWindow.displayed.count == 2)
+        #expect(minWindow.hiddenCount == 0)
+
+        // Short thread with 20 small messages still honors eagerTimelineWindowLimit (16).
+        let shortMessages = (0..<20).map { i in
+            AIChatMessage(role: i.isMultiple(of: 2) ? .user : .assistant, content: "Short turn \(i) message.")
+        }
+        let shortWindow = AIAssistantThreadView.windowedTimelineMessages(from: shortMessages, showAll: false, hasScrollTarget: false)
+        #expect(shortWindow.displayed.count == AIAssistantThreadView.eagerTimelineWindowLimit)
+        #expect(shortWindow.hiddenCount == 4)
+    }
+
+    @Test("AIAssistantThreadView mounts and re-opens a 30-message 74KB thread (with 40,364-char message) inside NSWindow cleanly and quickly")
+    func testHoverOpenAndReopen74KBThreadBenchmark() throws {
+        InteractiveMarkdownPreviewView.resetParseBlockCacheForTesting()
+
+        let env = try makeIsolatedState(prefix: "hover_open_74kb")
+        defer {
+            env.defaults.removePersistentDomain(forName: env.suiteName)
+            try? FileManager.default.removeItem(at: env.tempDir)
+        }
+        let state = env.state
+        let store = env.store
+        let messages = Self.makeMacBookAir74KBThread()
+
+        if let sIdx = state.sessions.firstIndex(where: { $0.id == state.activeSessionId }) {
+            state.sessions[sIdx].messages = messages
+        }
+
+        let size = CGSize(width: 394, height: 420)
+        let appearance = try #require(NSAppearance(named: .darkAqua))
+
+        func measureWindowMount() -> (elapsedMs: Double, fitting: CGSize) {
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: size),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.appearance = appearance
+
+            let rootView = AIAssistantThreadView(
+                role: AIRolePreset.from(action: .ask),
+                state: state,
+                store: store,
+                cardWidth: size.width,
+                cardHeight: size.height,
+                initialComposerExpanded: false
+            )
+            .environment(\.colorScheme, .dark)
+            .environment(\.purahContextMenuEnabled, false)
+            .frame(width: size.width, height: size.height)
+
+            let clock = ContinuousClock()
+            var fitting = CGSize.zero
+            let elapsed = clock.measure {
+                let hosting = NSHostingView(rootView: rootView)
+                hosting.frame = NSRect(origin: .zero, size: size)
+                hosting.appearance = appearance
+                window.contentView = hosting
+                hosting.layoutSubtreeIfNeeded()
+                fitting = hosting.fittingSize
+            }
+            window.contentView = nil
+            window.close()
+
+            let ms = Double(elapsed.components.seconds) * 1_000.0
+                + Double(elapsed.components.attoseconds) / 1e15
+            return (ms, fitting)
+        }
+
+        // First open (cold markdown cache, mega-message folded, char-budgeted eager window)
+        let initial = measureWindowMount()
+        #expect(initial.fitting.width.isFinite && initial.fitting.height.isFinite)
+        #expect(initial.fitting.width <= size.width + 1.0, "Horizontal overflow on 74KB thread: \(initial.fitting.width)")
+        #expect(initial.elapsedMs < 600.0, "Initial hover-open of 74KB thread took \(initial.elapsedMs)ms (expected < 600ms)")
+
+        // Second open (warm NSCache — simulates hover-close then hover-reopen)
+        let reopen = measureWindowMount()
+        #expect(reopen.fitting.width <= size.width + 1.0)
+        #expect(reopen.elapsedMs < 400.0, "Re-open of 74KB thread took \(reopen.elapsedMs)ms (expected < 400ms)")
+    }
+
+    private static func makeMegaMarkdown(targetChars: Int) -> String {
+        let chunk = """
+        ### Performance Diagnostic Section
+
+        - **MainActor** block parsing should hit `NSCache` in O(1) on drawer reopen.
+        - 中文与英文混排的 **加粗内容** 与 `inlineCode` 渲染测试。
+
+        ```swift
+        func renderPreview(_ input: String) -> Int {
+            return input.utf8.count
+        }
+        ```
+
+        | Metric | Cold | Warm |
+        | --- | --- | --- |
+        | Parse | 42ms | 0.05ms |
+
+        """
+        var result = ""
+        result.reserveCapacity(targetChars + chunk.count)
+        while result.count < targetChars {
+            result.append(chunk)
+        }
+        if result.count > targetChars {
+            let cut = result.index(result.startIndex, offsetBy: targetChars)
+            result = String(result[..<cut])
+        }
+        return result
+    }
+
+    private static func makeMacBookAir74KBThread() -> [AIChatMessage] {
+        var messages: [AIChatMessage] = []
+        messages.reserveCapacity(30)
+
+        // 28 earlier turns (~1,200 chars each = ~33,600 chars)
+        let fillerUser = String(repeating: "Review the latency breakdown and summarize next steps. ", count: 14) // ~770 chars
+        let fillerAssistant = """
+        ### Summary Notes
+
+        1. Keep the timeline eager `VStack` so `.move(edge:)` slide-ins always materialize rows.
+        2. Bound initial mounted characters via `eagerTimelineCharBudget` and fold mega-messages cleanly.
+        3. Reuse parsed Markdown blocks across drawer close/open via bounded `NSCache`.
+
+        """ + String(repeating: "Additional technical context and benchmark observations for the ambient edge-rail drawer. ", count: 14)
+
+        for i in 0..<28 {
+            if i.isMultiple(of: 2) {
+                messages.append(AIChatMessage(role: .user, content: "Turn \(i + 1): \(fillerUser)"))
+            } else {
+                messages.append(AIChatMessage(role: .assistant, content: "Turn \(i + 1)\n\(fillerAssistant)", resolvedModel: "gpt-4o"))
+            }
+        }
+
+        // Turn 29 (user) + Turn 30 (40,364-char mega assistant reply) -> total ~74,760 chars across 30 messages.
+        messages.append(AIChatMessage(role: .user, content: "Provide the complete detailed architecture audit and code trace."))
+        messages.append(
+            AIChatMessage(
+                role: .assistant,
+                content: makeMegaMarkdown(targetChars: 40_364),
+                resolvedModel: "gpt-4o"
+            )
+        )
+        return messages
+    }
+
     private func verifyLayoutBounds<V: View>(
         _ view: V,
         size: CGSize,

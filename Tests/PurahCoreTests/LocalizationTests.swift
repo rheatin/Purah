@@ -232,7 +232,8 @@ struct LocalizationTests {
             // +3: Recycle Bin manual purge controls (ai.memory.archive.purge, .emptyAll, .confirmEmpty).
             // +1: Eager AI timeline earlier-messages expansion pill (ai.timeline.showEarlier).
             // +3: Honest AI model-not-found error and unavailable model warning copy (ai.error.modelNotFound, ai.model.unavailableHint, ai.model.unavailableTooltip).
-            .traditionalChinese: 2278
+            // +2: Mega-message inline expand/collapse buttons in AI timeline (ai.timeline.expandLongMessage, ai.timeline.collapseLongMessage).
+            .traditionalChinese: 2280
         ]
 
         for (language, expected) in pinnedCoverage {

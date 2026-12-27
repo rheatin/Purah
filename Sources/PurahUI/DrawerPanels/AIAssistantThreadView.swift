@@ -44,12 +44,17 @@ public struct AIAssistantThreadView: View {
     @State private var dropSessionConcluded: Bool = false
     @State private var hoveredUserMessageId: UUID? = nil
 
-    private static let eagerTimelineWindowLimit = 16
+    static let eagerTimelineWindowLimit = 16
+    static let eagerTimelineCharBudget = 12_000
+    static let eagerTimelineMinimumMessages = 2
+    static let megaMessageCollapseThreshold = 4_000
+    static let megaMessagePreviewLength = 2_800
 
     @State private var expandedReasoningMessageIds: Set<UUID> = []
     @State private var expandedToolTraceMessageIds: Set<UUID> = []
     @State private var hoveredToolTraceMessageId: UUID? = nil
     @State private var expandedSubagentMessageIds: Set<UUID> = []
+    @State private var expandedMegaMessageIds: Set<UUID> = []
     @State private var isRitualBannerCollapsed: Bool = false
     @State private var isShowingAllTimelineMessages: Bool = false
 
@@ -106,18 +111,91 @@ public struct AIAssistantThreadView: View {
         }
     }
 
-    private var hiddenEarlierMessageCount: Int {
-        guard !isShowingAllTimelineMessages,
-              state.scrollToMessageId == nil,
-              timelineMessages.count > Self.eagerTimelineWindowLimit else {
-            return 0
+    static func windowedTimelineMessages(
+        from messages: [AIChatMessage],
+        showAll: Bool,
+        hasScrollTarget: Bool
+    ) -> (displayed: [AIChatMessage], hiddenCount: Int) {
+        guard !showAll,
+              !hasScrollTarget,
+              messages.count > eagerTimelineMinimumMessages else {
+            return (messages, 0)
         }
-        return timelineMessages.count - Self.eagerTimelineWindowLimit
+
+        var count = 0
+        var cumulativeChars = 0
+        let maxMessages = min(messages.count, eagerTimelineWindowLimit)
+
+        for msg in messages.reversed() {
+            guard count < maxMessages else { break }
+            let effectiveChars = msg.isChapterBoundary ? 0 : min(msg.content.count, megaMessagePreviewLength)
+            if count >= eagerTimelineMinimumMessages && cumulativeChars + effectiveChars > eagerTimelineCharBudget {
+                break
+            }
+            cumulativeChars += effectiveChars
+            count += 1
+            if count >= eagerTimelineMinimumMessages && cumulativeChars >= eagerTimelineCharBudget {
+                break
+            }
+        }
+
+        let hiddenCount = max(0, messages.count - count)
+        guard hiddenCount > 0 else { return (messages, 0) }
+        return (Array(messages.suffix(count)), hiddenCount)
+    }
+
+    static func megaMessagePreview(
+        for text: String,
+        maxLength: Int = megaMessagePreviewLength
+    ) -> String {
+        guard maxLength > 0, text.count > maxLength else { return text }
+
+        let hardEnd = text.index(text.startIndex, offsetBy: maxLength)
+        let prefixSlice = text[..<hardEnd]
+        let minSnapOffset = max(0, (maxLength * 3) / 4)
+        let minSnapIndex = text.index(text.startIndex, offsetBy: minSnapOffset)
+
+        let snapEnd: String.Index
+        if let lastNewline = prefixSlice.lastIndex(of: "\n"), lastNewline >= minSnapIndex {
+            snapEnd = lastNewline
+        } else if let lastWhitespace = prefixSlice.lastIndex(where: { $0.isWhitespace }), lastWhitespace >= minSnapIndex {
+            snapEnd = lastWhitespace
+        } else {
+            snapEnd = hardEnd
+        }
+
+        var preview = String(text[..<snapEnd])
+        while preview.last?.isWhitespace == true {
+            preview.removeLast()
+        }
+
+        var fenceCount = 0
+        var searchStart = preview.startIndex
+        while let range = preview.range(of: "```", range: searchStart..<preview.endIndex) {
+            fenceCount += 1
+            searchStart = range.upperBound
+        }
+        if fenceCount % 2 == 1 {
+            preview.append("\n```")
+        }
+
+        return preview
+    }
+
+    private var timelineWindow: (displayed: [AIChatMessage], hiddenCount: Int) {
+        Self.windowedTimelineMessages(
+            from: timelineMessages,
+            showAll: isShowingAllTimelineMessages,
+            hasScrollTarget: state.scrollToMessageId != nil
+        )
+    }
+
+    private var hiddenEarlierMessageCount: Int {
+        timelineWindow.hiddenCount
     }
 
     private var displayedTimelineMessages: [AIChatMessage] {
-        guard hiddenEarlierMessageCount > 0 else { return timelineMessages }
-        return Array(timelineMessages.suffix(Self.eagerTimelineWindowLimit))
+        timelineWindow.displayed
     }
 
     private var hasNonBoundaryMessages: Bool {
@@ -260,10 +338,12 @@ public struct AIAssistantThreadView: View {
         }
         .onChange(of: store.activeDrawerPodId) { _, newPodId in
             if newPodId == "ai" {
-                state.evaluateRituals(store: store, triggerRailGlowIfClosed: false)
                 Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(160))
-                    guard store.activeDrawerPodId == "ai" else { return }
+                    try? await Task.sleep(for: .milliseconds(80))
+                    guard !Task.isCancelled, store.activeDrawerPodId == "ai" else { return }
+                    state.evaluateRituals(store: store, triggerRailGlowIfClosed: false)
+                    try? await Task.sleep(for: .milliseconds(80))
+                    guard !Task.isCancelled, store.activeDrawerPodId == "ai" else { return }
                     state.refreshLightScreenContext(for: role)
                 }
             }
@@ -273,6 +353,7 @@ public struct AIAssistantThreadView: View {
         }
         .onChange(of: state.activeSessionId) { _, _ in
             isShowingAllTimelineMessages = false
+            expandedMegaMessageIds.removeAll()
         }
         .onExitCommand {
             if state.isStreaming {
@@ -408,7 +489,11 @@ public struct AIAssistantThreadView: View {
                     .onChange(of: state.scrollToMessageNonce) { _, _ in
                         guard let targetId = state.scrollToMessageId else { return }
                         let needsExpansion = !isShowingAllTimelineMessages
-                            && timelineMessages.count > Self.eagerTimelineWindowLimit
+                            && Self.windowedTimelineMessages(
+                                from: timelineMessages,
+                                showAll: false,
+                                hasScrollTarget: false
+                            ).hiddenCount > 0
                         if needsExpansion {
                             isShowingAllTimelineMessages = true
                         }
@@ -438,7 +523,11 @@ public struct AIAssistantThreadView: View {
                             }
                         }
                         if state.scrollToMessageId != nil {
-                            if timelineMessages.count > Self.eagerTimelineWindowLimit {
+                            if Self.windowedTimelineMessages(
+                                from: timelineMessages,
+                                showAll: isShowingAllTimelineMessages,
+                                hasScrollTarget: false
+                            ).hiddenCount > 0 {
                                 isShowingAllTimelineMessages = true
                             }
                             DispatchQueue.main.async {
@@ -816,11 +905,26 @@ public struct AIAssistantThreadView: View {
                 }
 
                 if !message.content.isEmpty {
-                    Text(message.content)
+                    let isMegaUserMessage = message.content.count > Self.megaMessageCollapseThreshold
+                    let isMegaExpanded = expandedMegaMessageIds.contains(message.id)
+                    let displayedUserContent = (isMegaUserMessage && !isMegaExpanded)
+                        ? Self.megaMessagePreview(for: message.content)
+                        : message.content
+
+                    Text(displayedUserContent)
                         .font(tokens.bodyFont(size: 11, weight: .regular))
                         .foregroundColor(ink.opacity(0.95))
                         .textSelection(.enabled)
                         .multilineTextAlignment(.leading)
+
+                    if isMegaUserMessage {
+                        megaMessageToggleButton(
+                            messageId: message.id,
+                            totalCharCount: message.content.count,
+                            isExpanded: isMegaExpanded,
+                            accentColor: tokens.primaryAccent
+                        )
+                    }
                 }
             }
             .padding(.horizontal, 10)
@@ -935,6 +1039,12 @@ public struct AIAssistantThreadView: View {
                             .stroke(roleColor.opacity(0.22), lineWidth: tokens.geometry.borderWidth)
                     )
                 } else if !cleanContent.isEmpty {
+                    let isMegaMessage = !isStreamingThisTurn && cleanContent.count > Self.megaMessageCollapseThreshold
+                    let isMegaExpanded = expandedMegaMessageIds.contains(message.id)
+                    let displayedContent = (isMegaMessage && !isMegaExpanded)
+                        ? Self.megaMessagePreview(for: cleanContent)
+                        : cleanContent
+
                     VStack(alignment: .leading, spacing: 3) {
                         if message.isError {
                             HStack(alignment: .top, spacing: 6) {
@@ -942,7 +1052,7 @@ public struct AIAssistantThreadView: View {
                                     .font(.system(size: 10, weight: .semibold))
                                     .foregroundColor(tokens.dangerAccent)
                                     .padding(.top, 1.5)
-                                Text(cleanContent)
+                                Text(displayedContent)
                                     .font(tokens.bodyFont(size: 10.5, weight: .medium))
                                     .foregroundColor(tokens.dangerAccent)
                                     .textSelection(.enabled)
@@ -958,7 +1068,7 @@ public struct AIAssistantThreadView: View {
                             )
                         } else {
                             CachedInlineMarkdownView(
-                                markdown: cleanContent,
+                                markdown: displayedContent,
                                 fontSize: 11.5,
                                 accentColor: roleColor,
                                 isDark: isDark,
@@ -973,6 +1083,16 @@ public struct AIAssistantThreadView: View {
                                 }
                             )
                             .equatable()
+                        }
+
+                        if isMegaMessage {
+                            megaMessageToggleButton(
+                                messageId: message.id,
+                                totalCharCount: cleanContent.count,
+                                isExpanded: isMegaExpanded,
+                                accentColor: message.isError ? tokens.dangerAccent : roleColor
+                            )
+                            .padding(.top, 2)
                         }
 
                         if isStreamingThisTurn {
@@ -1069,6 +1189,52 @@ public struct AIAssistantThreadView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func megaMessageToggleButton(
+        messageId: UUID,
+        totalCharCount: Int,
+        isExpanded: Bool,
+        accentColor: Color
+    ) -> some View {
+        let controlRadius = CGFloat(tokens.geometry.controlRadius)
+        let effectiveAccent = accentColor.adaptiveInk(for: colorScheme)
+        let title = isExpanded
+            ? "ai.timeline.collapseLongMessage".localized
+            : String(format: "ai.timeline.expandLongMessage".localized, totalCharCount)
+
+        Button {
+            withAnimation(PurahMotionPolicy.animation(PurahMotionPolicy.microLight, reduceMotion: reduceMotion)) {
+                if isExpanded {
+                    expandedMegaMessageIds.remove(messageId)
+                } else {
+                    expandedMegaMessageIds.insert(messageId)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                Text(title)
+                    .font(tokens.bodyFont(size: 9, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundColor(effectiveAccent)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .fill(accentColor.opacity(isDark ? 0.14 : 0.10))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: controlRadius, style: .continuous)
+                    .stroke(accentColor.opacity(0.28), lineWidth: tokens.geometry.borderWidth)
+            )
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
     }
 
     private func subagentResultCardView(
