@@ -95,6 +95,16 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
     private var trackingArea: NSTrackingArea?
     private(set) var isPointerInside = false
     private var slideGate = PurahBezelSlideHoverGate()
+    nonisolated(unsafe) private var postSlideRecheckWorkItem: DispatchWorkItem?
+    private var postSlideRecheckAttempts: Int = 0
+    internal var windowMouseLocationProvider: ((NSWindow) -> NSPoint)?
+
+    private static let postSlideRecheckInterval: TimeInterval = 0.055
+    private static let maxPostSlideRecheckAttempts: Int = 8
+
+    deinit {
+        postSlideRecheckWorkItem?.cancel()
+    }
 
     private var clippedVisibleBounds: NSRect {
         bounds.intersection(visibleRect)
@@ -102,6 +112,78 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
 
     private func isHorizontallySettledInWindow(_ win: NSWindow) -> Bool {
         slideGate.isSettled(for: self, in: win)
+    }
+
+    private func currentMouseLocation(in win: NSWindow) -> NSPoint {
+        windowMouseLocationProvider?(win) ?? win.mouseLocationOutsideOfEventStream
+    }
+
+    private func cancelPostSlideHoverRecheck() {
+        postSlideRecheckWorkItem?.cancel()
+        postSlideRecheckWorkItem = nil
+        postSlideRecheckAttempts = 0
+    }
+
+    private func schedulePostSlideHoverRecheck(resetAttempts: Bool = false) {
+        if resetAttempts {
+            postSlideRecheckAttempts = 0
+        }
+        guard postSlideRecheckWorkItem == nil else { return }
+        guard postSlideRecheckAttempts < Self.maxPostSlideRecheckAttempts else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.performPostSlideHoverRecheck()
+            }
+        }
+        postSlideRecheckWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.postSlideRecheckInterval, execute: work)
+    }
+
+    private func performPostSlideHoverRecheck() {
+        postSlideRecheckWorkItem = nil
+        guard let win = window, win.isVisible, !win.ignoresMouseEvents else {
+            postSlideRecheckAttempts = 0
+            return
+        }
+        let rect = clippedVisibleBounds
+        let localPoint = convert(currentMouseLocation(in: win), from: nil)
+        guard !rect.isEmpty, rect.contains(localPoint) else {
+            postSlideRecheckAttempts = 0
+            return
+        }
+        if isHorizontallySettledInWindow(win) {
+            postSlideRecheckAttempts = 0
+            if !isPointerInside {
+                reinstallTrackingArea(assumeInside: true)
+                isPointerInside = true
+                onHover?(true)
+            }
+            return
+        }
+        postSlideRecheckAttempts += 1
+        if postSlideRecheckAttempts < Self.maxPostSlideRecheckAttempts {
+            schedulePostSlideHoverRecheck()
+        } else {
+            postSlideRecheckAttempts = 0
+        }
+    }
+
+    private func reinstallTrackingArea(assumeInside: Bool) {
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        var opts: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
+        if assumeInside {
+            opts.insert(.assumeInside)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: opts,
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        self.trackingArea = area
     }
 
     override init(frame frameRect: NSRect) {
@@ -120,34 +202,28 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let existing = trackingArea {
-            removeTrackingArea(existing)
-        }
 
         let inside: Bool = {
             let rect = clippedVisibleBounds
             guard let win = window, win.isVisible, !win.ignoresMouseEvents, !rect.isEmpty else {
+                cancelPostSlideHoverRecheck()
                 return false
             }
-            guard isHorizontallySettledInWindow(win) else {
+            let isSettled = isHorizontallySettledInWindow(win)
+            let localPoint = convert(currentMouseLocation(in: win), from: nil)
+            guard rect.contains(localPoint) else {
+                cancelPostSlideHoverRecheck()
                 return false
             }
-            let localPoint = convert(win.mouseLocationOutsideOfEventStream, from: nil)
-            return rect.contains(localPoint)
+            guard isSettled else {
+                schedulePostSlideHoverRecheck(resetAttempts: true)
+                return false
+            }
+            cancelPostSlideHoverRecheck()
+            return true
         }()
 
-        var opts: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
-        if inside {
-            opts.insert(.assumeInside)
-        }
-        let area = NSTrackingArea(
-            rect: .zero,
-            options: opts,
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        self.trackingArea = area
+        reinstallTrackingArea(assumeInside: inside)
 
         if inside && !isPointerInside {
             isPointerInside = true
@@ -165,6 +241,7 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
     }
 
     func resetHoverState() {
+        cancelPostSlideHoverRecheck()
         slideGate.reset()
         if isPointerInside {
             isPointerInside = false
@@ -173,47 +250,78 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        guard let win = window, !win.ignoresMouseEvents, isHorizontallySettledInWindow(win) else { return }
+        guard let win = window, !win.ignoresMouseEvents else {
+            cancelPostSlideHoverRecheck()
+            return
+        }
+        let isSettled = isHorizontallySettledInWindow(win)
         let rect = clippedVisibleBounds
         let localPoint = convert(event.locationInWindow, from: nil)
-        guard !rect.isEmpty, rect.contains(localPoint) else { return }
+        guard !rect.isEmpty, rect.contains(localPoint) else {
+            cancelPostSlideHoverRecheck()
+            return
+        }
+        guard isSettled else {
+            schedulePostSlideHoverRecheck(resetAttempts: true)
+            return
+        }
+        cancelPostSlideHoverRecheck()
         guard !isPointerInside else { return }
         isPointerInside = true
         onHover?(true)
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard let win = window, !win.ignoresMouseEvents, isHorizontallySettledInWindow(win) else {
+        guard let win = window, !win.ignoresMouseEvents else {
+            cancelPostSlideHoverRecheck()
             if isPointerInside {
                 isPointerInside = false
                 onHover?(false)
             }
             return
         }
+        let isSettled = isHorizontallySettledInWindow(win)
         let rect = clippedVisibleBounds
         let localPoint = convert(event.locationInWindow, from: nil)
         let isInside = !rect.isEmpty && rect.contains(localPoint)
-        if isInside {
-            if !isPointerInside {
-                isPointerInside = true
-                onHover?(true)
+        guard isInside else {
+            cancelPostSlideHoverRecheck()
+            if isPointerInside {
+                isPointerInside = false
+                onHover?(false)
             }
-        } else if isPointerInside {
-            isPointerInside = false
-            onHover?(false)
+            return
+        }
+        guard isSettled else {
+            schedulePostSlideHoverRecheck(resetAttempts: true)
+            return
+        }
+        cancelPostSlideHoverRecheck()
+        if !isPointerInside {
+            isPointerInside = true
+            onHover?(true)
         }
     }
 
     override func mouseExited(with event: NSEvent) {
+        cancelPostSlideHoverRecheck()
         if isPointerInside {
             isPointerInside = false
             onHover?(false)
         }
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            cancelPostSlideHoverRecheck()
+        }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil {
+            cancelPostSlideHoverRecheck()
             slideGate.reset()
             if isPointerInside {
                 isPointerInside = false
@@ -228,6 +336,7 @@ final class PurahActiveHoverNSView: NSView, PurahActiveHoverTrackable {
     func dismantle() {
         let wasInside = isPointerInside
         let callback = onHover
+        cancelPostSlideHoverRecheck()
         slideGate.reset()
         isPointerInside = false
         onHover = nil

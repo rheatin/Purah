@@ -973,7 +973,7 @@ public final class ClipboardHoverPreviewController {
 
     @ObservationIgnored private var panel: NSPanel?
     @ObservationIgnored public private(set) var activeItemId: String?
-    @ObservationIgnored private var pendingItemId: String?
+    @ObservationIgnored public private(set) var pendingItemId: String?
     @ObservationIgnored private var showWorkItem: DispatchWorkItem?
     @ObservationIgnored private var hideWorkItem: DispatchWorkItem?
     @ObservationIgnored nonisolated(unsafe) private var fullScreenObserver: (any NSObjectProtocol)?
@@ -1036,6 +1036,7 @@ public final class ClipboardHoverPreviewController {
             store?.onDismissPreviewPanel = { [weak self] in
                 self?.forceHide()
             }
+            pendingItemId = nil
             showWorkItem?.cancel()
             showWorkItem = nil
             hideWorkItem?.cancel()
@@ -1068,6 +1069,7 @@ public final class ClipboardHoverPreviewController {
             store?.onDismissPreviewPanel = { [weak self] in
                 self?.forceHide()
             }
+            pendingItemId = nil
             showWorkItem?.cancel()
             showWorkItem = nil
             hideWorkItem?.cancel()
@@ -1095,7 +1097,12 @@ public final class ClipboardHoverPreviewController {
         hideWorkItem?.cancel()
         hideWorkItem = nil
 
-        if activeItemId == item.id, let p = panel, p.isVisible, p.alphaValue > 0.9 {
+        if activeItemId == item.id, let p = panel, p.isVisible, p.isOnActiveSpace, p.alphaValue > 0.9 {
+            // Returning to the already-visible item must still cancel any competing
+            // pending dwell from another item that was briefly brushed.
+            pendingItemId = nil
+            showWorkItem?.cancel()
+            showWorkItem = nil
             return
         }
 
@@ -1130,7 +1137,10 @@ public final class ClipboardHoverPreviewController {
         hideWorkItem?.cancel()
         hideWorkItem = nil
 
-        if activeItemId == shelfFile.id, let p = panel, p.isVisible, p.alphaValue > 0.9 {
+        if activeItemId == shelfFile.id, let p = panel, p.isVisible, p.isOnActiveSpace, p.alphaValue > 0.9 {
+            pendingItemId = nil
+            showWorkItem?.cancel()
+            showWorkItem = nil
             return
         }
 
@@ -1284,9 +1294,10 @@ public final class ClipboardHoverPreviewController {
             ?? NSScreen.screens.first else { return }
 
         let targetPanel = getOrCreatePanel()
-        targetPanel.collectionBehavior = PurahWorkspaceStore.overlayCollectionBehavior(
+        let desiredBehavior = PurahWorkspaceStore.overlayCollectionBehavior(
             showInFullScreenSpaces: (boundStore ?? store)?.showInFullScreenSpaces ?? true
         )
+        targetPanel.collectionBehavior = desiredBehavior
         targetPanel.ignoresMouseEvents = !isInteractive
         targetPanel.appearance = ThemeManager.shared.resolvedNSAppearance
 
@@ -1320,6 +1331,12 @@ public final class ClipboardHoverPreviewController {
             targetPanel.animator().alphaValue = 1.0
         }
         targetPanel.alphaValue = 1.0
+        if !targetPanel.isOnActiveSpace {
+            // Re-register Space membership when WindowServer/SkyLight has stranded the
+            // reusable sidecar panel on an earlier Space (matches AmbientRailWindow).
+            targetPanel.collectionBehavior = [.stationary, .ignoresCycle]
+            targetPanel.collectionBehavior = desiredBehavior
+        }
         targetPanel.orderFrontRegardless()
     }
 
@@ -1328,20 +1345,32 @@ public final class ClipboardHoverPreviewController {
             return
         }
         if let itemId {
-            if let pending = pendingItemId, pending != itemId {
+            // Only cancel a pending dwell when it belongs to this item; never let an exiting
+            // card's hide(forItemId: A) cancel a newly hovered item B's showWorkItem.
+            if pendingItemId == itemId {
+                pendingItemId = nil
+                showWorkItem?.cancel()
+                showWorkItem = nil
+            }
+            // Only hide the currently presented panel if it belongs to this item and no
+            // newer item is pending.
+            guard pendingItemId == nil, activeItemId == itemId else {
                 return
             }
-            if pendingItemId == nil, let active = activeItemId, active != itemId {
-                return
-            }
+        } else {
+            pendingItemId = nil
+            showWorkItem?.cancel()
+            showWorkItem = nil
         }
-        pendingItemId = nil
-        showWorkItem?.cancel()
-        showWorkItem = nil
         hideWorkItem?.cancel()
+        let expectedItemId = itemId
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
-                self?.performHide()
+                guard let self else { return }
+                if let expectedItemId {
+                    guard self.pendingItemId == nil, self.activeItemId == expectedItemId else { return }
+                }
+                self.performHide()
             }
         }
         hideWorkItem = work
@@ -1350,6 +1379,7 @@ public final class ClipboardHoverPreviewController {
 
     public func forceHide() {
         pinnedItemId = nil
+        pendingItemId = nil
         boundStore?.activePreviewScreenFrame = nil
         panel?.ignoresMouseEvents = true
         showWorkItem?.cancel()
@@ -1390,6 +1420,7 @@ public final class ClipboardHoverPreviewController {
             showInFullScreenSpaces: (boundStore ?? store)?.showInFullScreenSpaces ?? true
         )
         p.hidesOnDeactivate = false
+        p.canHide = false
         p.isReleasedWhenClosed = false
 
         self.panel = p

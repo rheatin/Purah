@@ -1819,4 +1819,283 @@ struct HoverPreviewControllerTests {
             "Positive control: intentionally hovering a settled Clipboard card after slide-in must still show preview"
         )
     }
+
+    // MARK: - Bug 2 Regression Tests: Cross-Item Scoped Hide, Stepped Card Disappear, Post-Slide Stationary Hover
+
+    @Test("Cross-item hide(forItemId: A) does not cancel or hide item B's pending or active preview")
+    func testCrossItemHideDoesNotCancelOrHideNewItemPreview() async throws {
+        try await HoverPreviewControllerTestGate.withLock {
+            let originalThemeId = ThemeManager.shared.activeThemePackId
+            defer {
+                ClipboardHoverPreviewController.shared.forceHide()
+                ThemeManager.shared.selectThemePack(id: originalThemeId)
+            }
+            ThemeManager.shared.selectThemePack(id: "liquid-native")
+            ClipboardHoverPreviewController.shared.forceHide()
+
+            let itemA = ClipboardItem(id: "cross-race-a", type: .text("Stepped clipboard item A"))
+            let itemB = ClipboardItem(id: "cross-race-b", type: .text("Stepped clipboard item B"))
+            let palette = ThemeManager.shared.palette
+
+            // Race 1: show(A) -> show(B) -> hide(forItemId: A) while B is still in its dwell window.
+            ClipboardHoverPreviewController.shared.show(
+                item: itemA,
+                edge: .left,
+                palette: palette,
+                drawerWidth: 290,
+                dwell: 0.06
+            )
+            ClipboardHoverPreviewController.shared.show(
+                item: itemB,
+                edge: .left,
+                palette: palette,
+                drawerWidth: 290,
+                dwell: 0.06
+            )
+            ClipboardHoverPreviewController.shared.hide(forItemId: itemA.id)
+
+            #expect(
+                ClipboardHoverPreviewController.shared.pendingItemId == itemB.id,
+                "hide(forItemId: A) must never cancel B's pending dwell"
+            )
+
+            try await Task.sleep(for: .milliseconds(160))
+            #expect(
+                ClipboardHoverPreviewController.shared.activeItemId == itemB.id,
+                "Item B preview must become active after dwell even when A fired hide(forItemId: A)"
+            )
+            let panelForB = try #require(
+                findHoverPreviewPanel(),
+                "Expected visible hover preview sidecar panel for item B"
+            )
+            #expect(panelForB.isVisible == true && panelForB.alphaValue > 0.9)
+            #expect(panelForB.canHide == false, "Hover preview sidecar panel must set canHide = false")
+
+            // Race 2: A's delayed .onDisappear fires AFTER B's preview is already visible.
+            ClipboardHoverPreviewController.shared.hide(forItemId: itemA.id)
+            try await Task.sleep(for: .milliseconds(220))
+            #expect(
+                ClipboardHoverPreviewController.shared.activeItemId == itemB.id,
+                "Stale hide(forItemId: A) after B is active must not hide B"
+            )
+            #expect(panelForB.isVisible == true && panelForB.alphaValue > 0.9)
+
+            // Race 3: While B is visible, user briefly brushes A (pendingItemId = A) and exits A.
+            ClipboardHoverPreviewController.shared.show(
+                item: itemA,
+                edge: .left,
+                palette: palette,
+                drawerWidth: 290,
+                dwell: 0.12
+            )
+            ClipboardHoverPreviewController.shared.hide(forItemId: itemA.id)
+            #expect(ClipboardHoverPreviewController.shared.pendingItemId == nil)
+            try await Task.sleep(for: .milliseconds(220))
+            #expect(
+                ClipboardHoverPreviewController.shared.activeItemId == itemB.id,
+                "Cancelling A's pending dwell must not hide already-active item B"
+            )
+            #expect(panelForB.isVisible == true && panelForB.alphaValue > 0.9)
+
+            // Control: hiding B itself still cleanly dismisses B.
+            ClipboardHoverPreviewController.shared.hide(forItemId: itemB.id)
+            try await Task.sleep(for: .milliseconds(220))
+            #expect(ClipboardHoverPreviewController.shared.activeItemId == nil)
+            #expect(panelForB.isVisible == false)
+        }
+    }
+
+    @Test("ClipboardItemDrawerView.onDisappear uses item-scoped hide(forItemId:) instead of unscoped forceHide()")
+    func testSteppedClipboardItemDrawerViewDisappearUsesItemScopedHide() async throws {
+        try await HoverPreviewControllerTestGate.withLock {
+            let originalThemeId = ThemeManager.shared.activeThemePackId
+            defer {
+                ClipboardHoverPreviewController.shared.forceHide()
+                ThemeManager.shared.selectThemePack(id: originalThemeId)
+            }
+            ThemeManager.shared.selectThemePack(id: "liquid-native")
+            ClipboardHoverPreviewController.shared.forceHide()
+
+            let suiteName = TestDefaults.uniqueName("stepped_card_scoped_hide")
+            let defaults = TestDefaults.make(suiteName)
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+
+            let (clipService, cleanupClip) = SystemClipboardSyncService.createIsolatedTestService()
+            defer { cleanupClip() }
+
+            let itemA = ClipboardItem(id: "stepped-card-a", type: .text("Decomposed card A payload"))
+            let itemB = ClipboardItem(id: "stepped-card-b", type: .text("Decomposed card B payload"))
+            clipService.addItem(itemB)
+            clipService.addItem(itemA)
+
+            let store = PurahWorkspaceStore(userDefaults: defaults)
+            let clipState = ClipboardPluginState(
+                storage: ScopedPluginStorage(pluginId: "clipboard", defaults: defaults),
+                service: clipService
+            )
+            clipState.isDecomposed = true
+            clipState.items = [itemA, itemB]
+
+            let visibleRect = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let panelFrame = NSRect(x: visibleRect.minX, y: visibleRect.minY + 120, width: 340, height: 140)
+            let panel = makeInactiveNonActivatingPanel(frame: panelFrame)
+
+            let cardAView = ClipboardItemDrawerView(
+                item: itemA,
+                subItemId: "clipboard-\(itemA.id)",
+                edge: .left,
+                state: .expandedDrawer,
+                isPinned: false,
+                height: 64,
+                pluginState: clipState,
+                store: store,
+                onTogglePin: {}
+            )
+            let hosting = NSHostingView(rootView: AnyView(cardAView.environment(\.colorScheme, .dark)))
+            hosting.frame = NSRect(origin: .zero, size: panelFrame.size)
+            panel.contentView = hosting
+            panel.orderFrontRegardless()
+            defer {
+                panel.orderOut(nil)
+                panel.contentView = nil
+            }
+            hosting.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+
+            // Simulate user having switched to stepped card B and B's preview already being visible
+            // while card A's exit transition finishes and triggers card A's .onDisappear.
+            ClipboardHoverPreviewController.shared.show(
+                item: itemB,
+                edge: .left,
+                palette: ThemeManager.shared.palette,
+                drawerWidth: 290,
+                dwell: 0.04
+            )
+            try await Task.sleep(for: .milliseconds(140))
+            #expect(ClipboardHoverPreviewController.shared.activeItemId == itemB.id)
+
+            // Unmount card A so its .onDisappear executes.
+            hosting.rootView = AnyView(EmptyView())
+            hosting.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(220))
+
+            #expect(
+                ClipboardHoverPreviewController.shared.activeItemId == itemB.id,
+                "Card A's .onDisappear must not nuke Card B's active preview"
+            )
+            let previewPanel = findHoverPreviewPanel()
+            #expect(
+                previewPanel?.isVisible == true && (previewPanel?.alphaValue ?? 0) > 0.9,
+                "Card B's hover preview sidecar must remain visible after Card A disappears"
+            )
+
+            // Control: mounting and unmounting Card B DOES dismiss Card B's own preview.
+            let cardBView = ClipboardItemDrawerView(
+                item: itemB,
+                subItemId: "clipboard-\(itemB.id)",
+                edge: .left,
+                state: .expandedDrawer,
+                isPinned: false,
+                height: 64,
+                pluginState: clipState,
+                store: store,
+                onTogglePin: {}
+            )
+            hosting.rootView = AnyView(cardBView.environment(\.colorScheme, .dark))
+            hosting.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(50))
+
+            hosting.rootView = AnyView(EmptyView())
+            hosting.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(220))
+            #expect(
+                ClipboardHoverPreviewController.shared.activeItemId == nil,
+                "Card B's .onDisappear must still hide Card B's own preview"
+            )
+        }
+    }
+
+    @Test("PurahActiveHoverNSView post-slide stationary hover recheck activates on settle and cancels on exit or pass-through")
+    func testActiveHoverPostSlideStationaryRecheckAndCancellation() async throws {
+        let visibleRect = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let panelFrame = NSRect(x: visibleRect.minX, y: visibleRect.minY + 180, width: 420, height: 180)
+        let panel = makeInactiveNonActivatingPanel(frame: panelFrame)
+        let container = NSView(frame: NSRect(origin: .zero, size: panelFrame.size))
+        panel.contentView = container
+        panel.orderFrontRegardless()
+        defer {
+            panel.orderOut(nil)
+            panel.contentView = nil
+        }
+
+        // Case 1: Stationary pointer rests inside bounds while the card slides in from the left bezel.
+        let hoverView = PurahActiveHoverNSView(frame: NSRect(x: -60, y: 40, width: 280, height: 64))
+        var events: [Bool] = []
+        hoverView.onHover = { events.append($0) }
+        hoverView.windowMouseLocationProvider = { _ in NSPoint(x: 120, y: 72) }
+        container.addSubview(hoverView)
+
+        #expect(hoverView.hitTest(NSPoint(x: 50, y: 32)) == nil, "PurahActiveHoverNSView must preserve hitTest -> nil click-through")
+
+        // First tracking update during slide-in (minX = -60 < -0.5 -> gate unsettled).
+        hoverView.updateTrackingAreas()
+        #expect(hoverView.isPointerInside == false)
+        #expect(events.isEmpty, "Hover must stay suppressed while sliding out of the bezel")
+
+        // Card settles at x = 16; user does NOT wiggle the mouse again.
+        hoverView.frame = NSRect(x: 16, y: 40, width: 280, height: 64)
+        try await Task.sleep(for: .milliseconds(200))
+
+        #expect(hoverView.isPointerInside == true, "Stationary cursor inside bounds must activate hover once slide settles")
+        #expect(events == [true], "Expected exactly one onHover(true) after post-slide recheck (got \(events))")
+
+        // Case 2: mouseMoved while unsettled inside bounds must NOT falsely emit onHover(false).
+        events.removeAll()
+        hoverView.resetHoverState()
+        #expect(events == [false])
+        events.removeAll()
+
+        hoverView.frame = NSRect(x: -40, y: 40, width: 280, height: 64)
+        if let moveEvent = NSEvent.mouseEvent(
+            with: .mouseMoved,
+            location: NSPoint(x: 120, y: 72),
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: panel.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 0,
+            pressure: 0
+        ) {
+            hoverView.mouseMoved(with: moveEvent)
+        }
+        #expect(events.isEmpty, "Unsettled mouseMoved inside bounds must not falsely emit onHover(false)")
+        hoverView.frame = NSRect(x: 16, y: 40, width: 280, height: 64)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(hoverView.isPointerInside == true && events == [true])
+
+        // Case 3: Pointer moves outside bounds (e.g. stays on the 4pt rail bar) before settling -> recheck cancels cleanly.
+        events.removeAll()
+        hoverView.resetHoverState()
+        events.removeAll()
+
+        hoverView.frame = NSRect(x: -60, y: 40, width: 280, height: 64)
+        hoverView.windowMouseLocationProvider = { _ in NSPoint(x: 120, y: 72) }
+        hoverView.updateTrackingAreas()
+        hoverView.frame = NSRect(x: 16, y: 40, width: 280, height: 64)
+        hoverView.windowMouseLocationProvider = { _ in NSPoint(x: 2, y: 72) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(hoverView.isPointerInside == false && events.isEmpty, "Post-slide recheck must not fire when pointer left bounds")
+
+        // Case 4: Window becomes click-through (ignoresMouseEvents = true) before settling -> recheck cancels cleanly.
+        hoverView.frame = NSRect(x: -60, y: 40, width: 280, height: 64)
+        hoverView.windowMouseLocationProvider = { _ in NSPoint(x: 120, y: 72) }
+        hoverView.updateTrackingAreas()
+        hoverView.frame = NSRect(x: 16, y: 40, width: 280, height: 64)
+        panel.ignoresMouseEvents = true
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(hoverView.isPointerInside == false && events.isEmpty, "Post-slide recheck must not fire when window is click-through")
+    }
 }

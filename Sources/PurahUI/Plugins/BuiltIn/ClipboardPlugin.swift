@@ -692,7 +692,9 @@ public struct ClipboardItemDrawerView: View {
             }
         }
         .onDisappear {
-            ClipboardHoverPreviewController.shared.forceHide()
+            if let item {
+                ClipboardHoverPreviewController.shared.hide(forItemId: item.id)
+            }
         }
         .purahContextMenu(store: store) {
             steppedContextEntries()
@@ -1114,16 +1116,24 @@ public struct ClipboardFullDrawerView: View {
                             }
                         }
                     }
-                    .onDisappear {
-                        ClipboardHoverPreviewController.shared.hide()
-                    }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(keyboardShortcutsOverlay)
         .onDisappear {
-            ClipboardHoverPreviewController.shared.forceHide()
+            // Only clear lingering previews when the entire drawer actually dismissed;
+            // switching to a stepped card or another pod relies on each row's item-scoped
+            // `hide(forItemId:)` so this exit transition never nukes the newly active preview.
+            if context.store.activeDrawerPodId == nil && context.store.activeDrawerItemId == nil {
+                let ownedIds = Set(state.items.map(\.id))
+                if let activeId = ClipboardHoverPreviewController.shared.activeItemId, ownedIds.contains(activeId) {
+                    ClipboardHoverPreviewController.shared.hide(forItemId: activeId)
+                }
+                if let pendingId = ClipboardHoverPreviewController.shared.pendingItemId, ownedIds.contains(pendingId) {
+                    ClipboardHoverPreviewController.shared.hide(forItemId: pendingId)
+                }
+            }
         }
     }
 
@@ -1970,8 +1980,8 @@ private struct ClipboardFullCardSurfaceView: View {
             }
             if isHovered {
                 isHovered = false
-                ClipboardHoverPreviewController.shared.hide(forItemId: item.id)
             }
+            ClipboardHoverPreviewController.shared.hide(forItemId: item.id)
         }
     }
 }
