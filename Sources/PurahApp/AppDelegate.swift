@@ -586,6 +586,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         rebuildMenu()
     }
 
+    /// Self-heal safety net when the user clicks the menu bar status item:
+    /// if WindowServer stranded an unfrozen rail off the active Space, bring it back.
+    public func menuWillOpen(_ menu: NSMenu) {
+        if !store.isRailsFrozen {
+            coordinator?.ensureRailsVisibleIfNeeded(forceRejoinSpaces: false)
+        }
+    }
+
     @objc private func openPreferences() {
         if store.isLiveRailEditingMode {
             store.setLiveRailEditingMode(false)

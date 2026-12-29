@@ -74,6 +74,11 @@ public final class ScreenEdgeCoordinator {
     nonisolated(unsafe) private var fullScreenPreferenceObserver: (any NSObjectProtocol)?
     nonisolated(unsafe) private var activeSpaceObserver: (any NSObjectProtocol)?
     nonisolated(unsafe) private var wakeObserver: (any NSObjectProtocol)?
+    nonisolated(unsafe) private var screensDidWakeObserver: (any NSObjectProtocol)?
+    nonisolated(unsafe) private var sessionDidBecomeActiveObserver: (any NSObjectProtocol)?
+    nonisolated(unsafe) private var screenUnlockedObserver: (any NSObjectProtocol)?
+    nonisolated(unsafe) private var didUnhideObserver: (any NSObjectProtocol)?
+    nonisolated(unsafe) private var delayedRecoveryTask: Task<Void, Never>?
     private var cachedScreens: [NSScreen] = []
 
     /// Test hook allowing headless unit tests to inspect collection behavior
@@ -81,6 +86,10 @@ public final class ScreenEdgeCoordinator {
     internal var panelCollectionBehaviors: [NSWindow.CollectionBehavior] {
         [leftRailWindow?.collectionBehavior, rightRailWindow?.collectionBehavior, sculptorDockWindow?.collectionBehavior]
             .compactMap { $0 }
+    }
+
+    internal var activeRailWindows: [AmbientRailWindow] {
+        [leftRailWindow, rightRailWindow].compactMap { $0 }
     }
 
     public init(store: PurahWorkspaceStore) {
@@ -96,17 +105,31 @@ public final class ScreenEdgeCoordinator {
     }
 
     deinit {
+        delayedRecoveryTask?.cancel()
         if let observer = screenChangeObserver {
             NotificationCenter.default.removeObserver(observer)
         }
         if let observer = fullScreenPreferenceObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let observer = didUnhideObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
         if let observer = activeSpaceObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            workspaceCenter.removeObserver(observer)
         }
         if let observer = wakeObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            workspaceCenter.removeObserver(observer)
+        }
+        if let observer = screensDidWakeObserver {
+            workspaceCenter.removeObserver(observer)
+        }
+        if let observer = sessionDidBecomeActiveObserver {
+            workspaceCenter.removeObserver(observer)
+        }
+        if let observer = screenUnlockedObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
         }
     }
 
@@ -131,6 +154,16 @@ public final class ScreenEdgeCoordinator {
             }
         }
 
+        didUnhideObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didUnhideNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleWakeOrSessionRecovery()
+            }
+        }
+
         let workspaceCenter = NSWorkspace.shared.notificationCenter
         activeSpaceObserver = workspaceCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification,
@@ -151,12 +184,51 @@ public final class ScreenEdgeCoordinator {
                 self?.handleSystemDidWake()
             }
         }
+
+        screensDidWakeObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleWakeOrSessionRecovery()
+            }
+        }
+
+        sessionDidBecomeActiveObserver = workspaceCenter.addObserver(
+            forName: NSWorkspace.sessionDidBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleWakeOrSessionRecovery()
+            }
+        }
+
+        screenUnlockedObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.screenIsUnlocked"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleWakeOrSessionRecovery()
+            }
+        }
     }
 
     public func applyCollectionBehavior() {
         leftRailWindow?.applyCollectionBehavior()
         rightRailWindow?.applyCollectionBehavior()
         (sculptorDockWindow as? SculptorDockPanel)?.applyCollectionBehavior()
+    }
+
+    public func ensureRailsVisibleIfNeeded(forceRejoinSpaces: Bool = false) {
+        guard !isFrozen, !store.isRailsFrozen else { return }
+        for win in [leftRailWindow, rightRailWindow].compactMap({ $0 }) {
+            if forceRejoinSpaces || !win.isOnActiveSpace || !win.isVisible {
+                win.ensureVisibleOnActiveSpace(forceRejoinSpaces: true)
+            }
+        }
     }
 
     internal func handleScreenTopologyChanged(screens: [NSScreen]) {
@@ -180,9 +252,14 @@ public final class ScreenEdgeCoordinator {
         leftRailWindow?.updateFrame(display: true)
         rightRailWindow?.updateFrame(display: true)
         rebuildWindows()
+        ensureRailsVisibleIfNeeded(forceRejoinSpaces: false)
     }
 
     internal func handleSystemDidWake() {
+        handleWakeOrSessionRecovery()
+    }
+
+    internal func handleWakeOrSessionRecovery() {
         EdgeMouseMonitor.updateCachedScreenEdges()
         EdgeMouseMonitor.shared?.resetEdgeStateIfBound(to: self)
         cachedScreens = NSScreen.screens
@@ -191,10 +268,29 @@ public final class ScreenEdgeCoordinator {
             teardownWindowsForZeroScreens()
             return
         }
+        guard !isFrozen, !store.isRailsFrozen else {
+            return
+        }
         rebuildWindows()
+        ensureRailsVisibleIfNeeded(forceRejoinSpaces: true)
+        scheduleDelayedVisibilityRecovery()
+    }
+
+    private func scheduleDelayedVisibilityRecovery() {
+        delayedRecoveryTask?.cancel()
+        delayedRecoveryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled, let self else { return }
+            self.delayedRecoveryTask = nil
+            guard !NSScreen.screens.isEmpty, !self.isFrozen, !self.store.isRailsFrozen else { return }
+            self.cachedScreens = NSScreen.screens
+            self.ensureRailsVisibleIfNeeded(forceRejoinSpaces: true)
+        }
     }
 
     internal func teardownWindowsForZeroScreens() {
+        delayedRecoveryTask?.cancel()
+        delayedRecoveryTask = nil
         for task in collapseTasks.values {
             task.cancel()
         }
@@ -336,7 +432,7 @@ public final class ScreenEdgeCoordinator {
                 leftRailWindow?.setExpanded(false)
                 leftRailWindow?.setInteractive(false)
             }
-            leftRailWindow?.orderFront(nil)
+            leftRailWindow?.ensureVisibleOnActiveSpace(forceRejoinSpaces: false)
         } else {
             leftRailWindow?.close()
             leftRailWindow = nil
@@ -365,7 +461,7 @@ public final class ScreenEdgeCoordinator {
                 rightRailWindow?.setExpanded(false)
                 rightRailWindow?.setInteractive(false)
             }
-            rightRailWindow?.orderFront(nil)
+            rightRailWindow?.ensureVisibleOnActiveSpace(forceRejoinSpaces: false)
         } else {
             rightRailWindow?.close()
             rightRailWindow = nil
@@ -467,6 +563,7 @@ public final class ScreenEdgeCoordinator {
             // Windows maintain full pass-through by default (ignoresMouseEvents = true), enabled only when cursor is inside cards
             leftRailWindow?.ignoresMouseEvents = true
             rightRailWindow?.ignoresMouseEvents = true
+            ensureRailsVisibleIfNeeded(forceRejoinSpaces: false)
         }
     }
 
@@ -476,13 +573,12 @@ public final class ScreenEdgeCoordinator {
         collapseTasks[edge]?.cancel()
         collapseTasks[edge] = nil
         isDismissingEdge[edge] = false
-        if edge == .left {
-            leftRailWindow?.setExpanded(true)
-            leftRailWindow?.setInteractive(true)
-        } else {
-            rightRailWindow?.setExpanded(true)
-            rightRailWindow?.setInteractive(true)
+        let targetWindow = (edge == .left) ? leftRailWindow : rightRailWindow
+        if let win = targetWindow, !win.isOnActiveSpace || !win.isVisible {
+            win.ensureVisibleOnActiveSpace(forceRejoinSpaces: true)
         }
+        targetWindow?.setExpanded(true)
+        targetWindow?.setInteractive(true)
     }
 
     /// Dynamically collapses rail canvas back to 28pt compact width when drawers retract, saving ~20MB framebuffer memory

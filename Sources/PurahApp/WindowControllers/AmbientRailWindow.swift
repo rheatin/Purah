@@ -58,6 +58,7 @@ public final class AmbientRailWindow: NSPanel {
         self.backgroundColor = .clear
         self.hasShadow = false
         self.hidesOnDeactivate = false
+        self.canHide = false
         self.ignoresMouseEvents = true // Pass-through by default when docked
         self.acceptsMouseMovedEvents = true // Enable local .mouseMoved event dispatch for edge tracking
         self.collectionBehavior = store.overlayCollectionBehavior
@@ -85,6 +86,28 @@ public final class AmbientRailWindow: NSPanel {
         let target = store.overlayCollectionBehavior
         if self.collectionBehavior != target {
             self.collectionBehavior = target
+        }
+    }
+
+    /// Ensures this ambient rail is registered on the active Space and ordered front.
+    ///
+    /// When WindowServer/SkyLight strands a `.canJoinAllSpaces` panel on an older Space
+    /// across display sleep, screen lock, or Space transitions, AppKit may short-circuit
+    /// reassigning an equal `collectionBehavior`. Briefly resetting to `[.stationary, .ignoresCycle]`
+    /// before re-applying the target behavior forces SkyLight to re-register Space membership,
+    /// and `orderFrontRegardless()` surfaces the panel even while Purah is inactive.
+    public func ensureVisibleOnActiveSpace(forceRejoinSpaces: Bool = false) {
+        let target = store.overlayCollectionBehavior
+        let needsSpaceRejoin = forceRejoinSpaces || !self.isOnActiveSpace || !self.isVisible
+        if needsSpaceRejoin {
+            self.collectionBehavior = [.stationary, .ignoresCycle]
+            self.collectionBehavior = target
+            self.orderFrontRegardless()
+        } else {
+            applyCollectionBehavior()
+            if !self.isVisible {
+                self.orderFrontRegardless()
+            }
         }
     }
 
@@ -291,7 +314,7 @@ public final class AmbientRailWindow: NSPanel {
         self.targetScreen = screen
         self.targetDisplayID = DisplaySelector.displayID(for: screen)
         self.lastKnownVisibleRect = screen.visibleFrame
-        applyCollectionBehavior()
         updateFrame(display: true)
+        ensureVisibleOnActiveSpace(forceRejoinSpaces: !self.isOnActiveSpace)
     }
 }

@@ -549,4 +549,125 @@ struct MultiDisplayTests {
         #expect(terminalHandled == false)
         #expect(store.activeDrawerPodId == "terminal")
     }
+
+    @Test("Source guardrails enforce canHide=false, orderFrontRegardless, and wake/unlock Space recovery observers")
+    func testSpaceVisibilityRecoveryGuardrails() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let railWindowURL = repoRoot.appendingPathComponent("Sources/PurahApp/WindowControllers/AmbientRailWindow.swift")
+        let railWindowRaw = try String(contentsOf: railWindowURL, encoding: .utf8)
+        let railWindowCode = railWindowRaw
+            .components(separatedBy: .newlines)
+            .filter {
+                let trimmed = $0.trimmingCharacters(in: .whitespaces)
+                return !trimmed.hasPrefix("//") && !trimmed.hasPrefix("///")
+            }
+            .joined(separator: "\n")
+
+        #expect(railWindowCode.contains("self.canHide = false"))
+        #expect(railWindowCode.contains("self.orderFrontRegardless()"))
+        #expect(railWindowCode.contains("func ensureVisibleOnActiveSpace("))
+
+        let coordinatorURL = repoRoot.appendingPathComponent("Sources/PurahApp/WindowControllers/ScreenEdgeCoordinator.swift")
+        let coordinatorRaw = try String(contentsOf: coordinatorURL, encoding: .utf8)
+        let coordinatorCode = coordinatorRaw
+            .components(separatedBy: .newlines)
+            .filter {
+                let trimmed = $0.trimmingCharacters(in: .whitespaces)
+                return !trimmed.hasPrefix("//") && !trimmed.hasPrefix("///")
+            }
+            .joined(separator: "\n")
+
+        #expect(!coordinatorCode.contains(".orderFront(nil)"))
+        #expect(coordinatorCode.contains("ensureVisibleOnActiveSpace("))
+        #expect(coordinatorCode.contains("NSWorkspace.screensDidWakeNotification"))
+        #expect(coordinatorCode.contains("NSWorkspace.sessionDidBecomeActiveNotification"))
+        #expect(coordinatorCode.contains("com.apple.screenIsUnlocked"))
+        #expect(coordinatorCode.contains("NSApplication.didUnhideNotification"))
+    }
+
+    @Test("AmbientRailWindow ensureVisibleOnActiveSpace restores visibility and Space collectionBehavior")
+    func testEnsureVisibleOnActiveSpaceRestoresWindowAndCollectionBehavior() {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let (store, cleanup) = makeIsolatedStore("ensure_visible_active_space")
+        defer { cleanup() }
+
+        let window = AmbientRailWindow(edge: .right, screen: screen, store: store)
+        defer { window.close() }
+
+        #expect(window.canHide == false)
+        #expect(window.hidesOnDeactivate == false)
+
+        // Simulate WindowServer stranding/hiding the rail window off the active Space.
+        window.orderOut(nil)
+        window.collectionBehavior = [.stationary, .ignoresCycle]
+        #expect(window.isVisible == false)
+        #expect(!window.collectionBehavior.contains(.canJoinAllSpaces))
+
+        window.ensureVisibleOnActiveSpace(forceRejoinSpaces: false)
+        #expect(window.isVisible == true)
+        #expect(window.collectionBehavior == store.overlayCollectionBehavior)
+        #expect(window.collectionBehavior.contains(.canJoinAllSpaces))
+        #expect(window.collectionBehavior.contains(.fullScreenAuxiliary))
+
+        // Force Space rejoin also respects updated full-screen preference.
+        store.showInFullScreenSpaces = false
+        window.ensureVisibleOnActiveSpace(forceRejoinSpaces: true)
+        #expect(window.isVisible == true)
+        #expect(window.collectionBehavior == store.overlayCollectionBehavior)
+        #expect(window.collectionBehavior.contains(.canJoinAllSpaces))
+        #expect(!window.collectionBehavior.contains(.fullScreenAuxiliary))
+    }
+
+    @Test("ScreenEdgeCoordinator and AppDelegate self-heal hidden rails while respecting freeze mode")
+    func testCoordinatorAndMenuVisibilityRecoveryRespectsFreezeMode() {
+        guard !NSScreen.screens.isEmpty else { return }
+        let (store, cleanup) = makeIsolatedStore("coordinator_visibility_recovery")
+        defer { cleanup() }
+
+        let coordinator = ScreenEdgeCoordinator(store: store)
+        defer { coordinator.handleScreenTopologyChanged(screens: []) }
+        let rails = coordinator.activeRailWindows
+        #expect(!rails.isEmpty)
+
+        // Order all rails out to simulate off-Space / hidden rails.
+        for rail in rails {
+            rail.orderOut(nil)
+            #expect(rail.isVisible == false)
+        }
+
+        // Frozen rails must NEVER be unhidden by visibility recovery.
+        store.isRailsFrozen = true
+        coordinator.ensureRailsVisibleIfNeeded(forceRejoinSpaces: true)
+        for rail in rails {
+            #expect(rail.isVisible == false)
+        }
+
+        let appDelegate = AppDelegate(store: store)
+        appDelegate.coordinator = coordinator
+        appDelegate.menuWillOpen(NSMenu())
+        for rail in rails {
+            #expect(rail.isVisible == false)
+        }
+
+        // Once unfrozen, menuWillOpen self-heals hidden rails.
+        store.isRailsFrozen = false
+        appDelegate.menuWillOpen(NSMenu())
+        for rail in rails {
+            #expect(rail.isVisible == true)
+            #expect(rail.collectionBehavior == store.overlayCollectionBehavior)
+        }
+
+        // Hovering an edge (expandCanvas) also self-heals a hidden rail immediately.
+        if let rightRail = rails.last {
+            rightRail.orderOut(nil)
+            #expect(rightRail.isVisible == false)
+            coordinator.expandCanvas(for: .right)
+            #expect(rightRail.isVisible == true)
+            #expect(rightRail.collectionBehavior == store.overlayCollectionBehavior)
+        }
+    }
 }
