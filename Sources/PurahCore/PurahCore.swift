@@ -2,5 +2,5 @@
 import Foundation
 
 public struct PurahCore {
-    public static let version = "0.12.3"
+    public static let version = "0.12.4"
 }
